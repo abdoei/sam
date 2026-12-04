@@ -6,12 +6,14 @@
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{array}
 \usepackage[round]{natbib}
 \usepackage{hyperref}
 \hypersetup{colorlinks=true, linkcolor=blue!50!black, citecolor=blue!50!black, urlcolor=blue!50!black}
 \usepackage{enumitem}
 \usepackage{xcolor}
 \usepackage{caption}
+\usepackage{float}
 
 \title{\LARGE Progress Report\\[4pt]
 \large Prompt-Driven Interactive Segmentation as a Dataset-Annotation Tool}
@@ -32,139 +34,275 @@
 \maketitle
 
 \begin{abstract}
-This project investigates whether point- and box-prompted SAM 2.1 can reduce the
-effort required to produce instance masks while retaining agreement with COCO
-ground truth. The local dataset workflow now contains 300 deterministically
-selected COCO 2017 validation images, 979 non-crowd instances across 80
-categories, and exported instance masks. The React/TypeScript interface and
-FastAPI backend now support browsing those images, selecting a target instance,
-and saving a prediction with its annotation time and computed IoU/Dice. The
-software checks pass, and one real FastAPI segmentation request has generated
-a SAM 2 mask on the local MPS device. This smoke test is not a quality or
-time-savings result: the manual baseline remains unmeasured, and no SAM 2 mask
-has yet been scored against ground truth.
+Manual instance-mask annotation is slow, so this project asks whether prompting a
+frozen SAM 2.1 model can replace hand tracing without losing agreement with COCO
+ground truth. We measured both workflows on the same 79 objects from 20 images of
+our 291-image COCO 2017 validation subset: a manual outline drawn with a graphics
+tablet, and SAM 2.1 Hiera-Tiny prompted with points and boxes on the local MPS
+device. Mask agreement is a near-tie: mean IoU 0.818 for SAM 2 against 0.824 for
+the manual outline (Dice 0.890 vs 0.897), with SAM 2 higher on 45 of 79 objects.
+SAM 2 reached that result from a mean of 4.0 prompt points and 5.3 generation
+attempts per object, without drawing anything, but wall-clock time was also a
+near-tie (16.4 s vs 17.0 s per object) because model latency dominates on our
+16 GB laptop. SAM 2 was faster at the median (10.7 s vs 12.6 s); its mean is
+dragged up by memory-pressure outliers of up to 117 s. The failure structure is
+informative: SAM 2 returns an object as several disjoint regions in 26 of 79
+objects and loses 0.07 IoU when it does, and on 17 objects both methods agree with
+each other more than either agrees with the COCO mask.
 \end{abstract}
 
 \section{Recap}
 \label{sec:recap}
-Manual instance-mask annotation is labor-intensive. We compare a manual polygon
-baseline with a human-in-the-loop workflow in which an annotator prompts a
-frozen SAM 2.1 Hiera-Tiny model and accepts or refines its mask. Both methods
-are intended to annotate the same COCO object instances. The data source is
-COCO 2017 val2017 \citep{lin2014coco}; the reproducible subset contains 300
-images selected with seed 42 from images with 1--8 non-crowd instances. The
-selected annotations yield 979 non-crowd instance masks in 80 categories. The
-reference mask is intended for scoring only, not for choosing prompts.
+Instance-mask annotation is the step that makes detection and segmentation datasets
+expensive. We compare a manual outline baseline with a human-in-the-loop workflow in
+which an annotator prompts a frozen SAM 2.1 Hiera-Tiny model and accepts its mask.
+Both conditions annotate the same COCO 2017 validation instances \citep{lin2014coco},
+so the comparison is paired: the object, the image, and the annotator are held fixed
+and only the workflow changes. The reproducible local subset contains 291 images and
+934 non-crowd instance masks in 80 categories, selected with seed 42 from images with
+1--8 non-crowd instances. Reference masks are used for scoring only; prompts are
+placed by looking at the image.
 
 \section{Implementation Status}
 \label{sec:status}
-The current application uses a React, TypeScript, and Vite frontend with a
-Python FastAPI backend. The backend exposes local COCO image listing and image
-serving, accepts prompted image-segmentation requests, and provides an
-annotation-saving endpoint that checks image/annotation pairing, computes
-binary-mask IoU and Dice, and records the mask, prompts, and elapsed time in a
-local evaluation manifest. The frontend includes COCO image and target-instance
-selectors, positive/negative point and box prompts, mask review, and acceptance
-with metric display. Downloaded images, masks, checkpoint, and evaluation
-outputs are excluded from Git; reproduction instructions are tracked.
-The images retain their individual terms of use \citep{cocoTerms}.
-
-The COCO data/API tests pass (17 backend tests in total), and the frontend
-TypeScript build and lint checks pass. These are software-validation results,
-not segmentation experiments. The optional SAM 2 dependency and downloaded
-checkpoint were configured together, and the FastAPI segmentation route
-returned a mask for one local COCO image using Apple MPS. The original plan's
-manual polygon baseline and multi-instance evaluation remain to be run. No
-model training is planned: the contribution is an interactive annotation and
-evaluation workflow around a frozen SAM 2 model \citep{ravi2024sam2}.
+The application is a React/TypeScript/Vite frontend over a Python FastAPI backend.
+The backend serves the local COCO subset, runs prompted segmentation with SAM 2.1,
+rasterises outlines, and scores every accepted mask against the exported COCO
+instance mask, storing the mask, the prompt, the number of generation attempts, and
+the elapsed time in a per-annotation record. The frontend enforces one visible
+condition at a time, so prompting marks and the manual outline can never be mixed on
+the same canvas. The annotation set of 20 images / 91 objects was chosen by a
+scene-family and category set cover (transport, large animals, pets, sport, food,
+kitchen, indoor, street, tools; object scale from 0.1\% to 82\% of the frame);
+79 of the 91 objects were annotated in both conditions, which is the sample reported
+here. All experiments ran on an Apple M5 MacBook Air with 16 GB of unified memory,
+macOS 27, SAM 2.1 Hiera-Tiny on MPS \citep{ravi2024sam2}, with a Veikk A50 graphics
+tablet for the outline condition. Backend tests (94), frontend build, lint and
+frontend tests pass; the report numbers are regenerated from the stored records by
+\texttt{scripts/report.py}, \texttt{scripts/m2\_analysis.py} and
+\texttt{scripts/m2\_figures.py}.
 
 \subsection{Baseline Reproduction}
-The manual polygon baseline has not yet been reproduced or measured. No
-annotation times, IoU, or Dice values are available for it. It remains a
-required M3 experiment: annotate the same target objects with a standard
-polygon tool, using the same timer start/stop definition, then compare masks
-with the corresponding COCO references.
+\label{sec:baseline}
+The manual baseline is reproduced; it is the outline tool inside the same application,
+which rasterises the drawn rings server-side and scores them through the identical
+copy of the evaluator used for SAM 2. Annotation time runs from the first placed
+vertex or stroke to acceptance. It produced 79 masks (75 traced freehand, 4 clicked
+polygons) with mean IoU $0.824$ (median $0.857$, 10--90th percentile
+$0.678$--$0.932$), mean Dice $0.897$, and a mean of $17.0$~s per object (median
+$12.6$~s, maximum $88.5$~s). Drawing took 5--50~s per object depending on whether the
+boundary was cluttered.
 
 \subsection{Your Method}
-The web workflow is implemented through the software path: browse a local COCO
-sample, choose one of its non-crowd objects, add points and/or a box, request a
-mask, and accept it. Acceptance saves the prediction and elapsed time and
-computes metrics against the matching exported COCO mask. Inference latency is
-reported separately from annotation time. One call to \texttt{/api/segment}
-with a positive point prompt returned a $428 \times 640$ mask with model
-confidence 0.954. The prompt was placed by visual inspection, without using the
-reference mask. This confirms the configured inference path but is not a
-ground-truth quality score or a completed annotation; saving and scoring real
-accepted annotations remains necessary.
+\label{sec:method}
+The prompted condition runs end-to-end on the same 79 objects. The annotator placed
+positive and negative points, used a box in 3 of 79 objects, and regenerated the mask
+until the boundary was acceptable, with a mean of 4.0 points and 5.3 generation
+attempts per object. Mean IoU is $0.818$ (median $0.848$, 10--90th percentile
+$0.696$--$0.949$), mean Dice $0.890$. No training is involved; the contribution is the
+workflow, the measurement, and the analysis of where the model fails.
 
 \section{Preliminary Results}
 \label{sec:results}
-The current quantitative evidence describes dataset preparation, software
-validation, and one unscored inference smoke test. No human-created baseline
-masks or SAM 2 predictions have been evaluated, so method-level IoU, Dice, and
-annotation-time comparisons are not yet available.
+Table~\ref{tab:main} reports the paired comparison. On the same objects the two
+workflows are statistically indistinguishable in mask agreement, and the difference
+in wall-clock time is small. Table~\ref{tab:slices} and the figures give the
+structure behind those means, which is where the useful findings are.
 
-\begin{table}[ht]
+\begin{table}[htb]
 \centering
-\caption{Evidence available at the time of this progress report. ``Not
-measured'' denotes missing experimental data, not a zero score.}
-\label{tab:prelim}
-\begin{tabular}{@{}lccc@{}}
+\caption{Paired comparison on the 79 objects both conditions annotated. Times are
+seconds per object, measured from the first prompt or first outline vertex to
+acceptance of the mask.}
+\label{tab:main}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
 \toprule
-\textbf{Workflow} & \textbf{Samples} & \textbf{Mean IoU / Dice} & \textbf{Observed time} \\
+\textbf{Condition} & \textbf{n} & \textbf{IoU mean (median)} & \textbf{Dice} &
+\textbf{Time (median)} & \textbf{Points} & \textbf{Trials} \\
 \midrule
-Manual polygon baseline & 0 measured & Not measured & Not measured \\
-SAM 2.1 smoke test & 1 generated; 0 scored & Not measured & 1.56 s per first API request \\
+SAM 2.1 prompting & 79 & 0.818 (0.848) & 0.890 & 16.4 (10.7) & 4.0 points & 5.3 \\
+Manual outline    & 79 & 0.824 (0.857) & 0.897 & 17.0 (12.6) & -- & -- \\
 \midrule
-Prepared COCO subset & 979 masks & -- & -- \\
-Automated backend tests & 17 passed & -- & -- \\
+Difference & 79 & $-0.006$ & $-0.007$ & $-0.5$ (mean), $-1.9$ (median) & & \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The smoke-test request used the 428-by-640 COCO image
-\texttt{000000000776.jpg} and one positive point at $(130,130)$, selected by
-visual inspection. It ran on Apple MPS with the SAM 2.1 Hiera-Tiny checkpoint.
-The 1.56-second request includes predictor initialization and must not be
-interpreted as steady-state latency or human annotation time. The returned
-model confidence was 0.954; it is not an IoU/Dice measurement. No representative
-success/failure gallery is included because the generated mask has not yet
-been qualitatively reviewed.
+SAM 2 scored higher IoU on 45 objects, the outline on 34, with no ties; the mean
+difference of $-0.006$ is far below the spread of either condition
+($\sigma = 0.151$ vs $0.128$), and the two score distributions sit on top of each
+other (Fig.~\ref{fig:quality}). The honest summary is that prompting reproduces the
+quality of a careful hand trace, not that it beats it.
 
-\section{Challenges \& Deviations from the M1 Plan}
+\begin{table}[htb]
+\centering
+\caption{Where the means come from. Slices are disjoint except the last two, which
+are overlapping subsets reported against COCO ground truth.}
+\label{tab:slices}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Slice} & \textbf{Objects} & \textbf{SAM 2 IoU} & \textbf{Outline IoU} & \textbf{Between methods} \\
+\midrule
+Object under 1\% of the frame & 24 & 0.799 & 0.783 & -- \\
+Object 1--10\% of the frame   & 31 & 0.837 & 0.814 & -- \\
+Object over 10\% of the frame & 24 & 0.812 & 0.877 & -- \\
+Multi-region ground truth     & 8  & 0.791 & 0.791 & -- \\
+Methods agree, truth differs  & 17 & 0.736 & 0.730 & 0.883 \\
+\midrule
+All objects                   & 79 & 0.818 & 0.824 & 0.825 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htb]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/m2/quality_distribution.png}
+\caption{Mask agreement with the COCO reference for both conditions on the same 79
+objects. The medians are within 0.01 of each other, both distributions have a long
+lower tail of similar length, and the outliers are different objects rather than one
+method failing everywhere.}
+\label{fig:quality}
+\end{figure}
+
+\begin{figure}[htb]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/m2/time_vs_quality.png}
+\caption{Annotation time against mask quality, one point per object. The dense cloud
+below 20~s is where both workflows operate. SAM 2 has a few slow, low-IoU points above
+40~s: these are large or cluttered objects that needed many regeneration attempts, not
+slow drawing.}
+\label{fig:scatter}
+\end{figure}
+
+\subsection{Insights}
+\label{sec:insights}
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{The saving is interaction, not yet wall-clock.} SAM 2 needed 4.0
+  points and 5.3 attempts per object and no tracing at all, yet total time per object
+  is nearly unchanged because each attempt costs 3.4~s of inference on this laptop.
+  At the median the prompted workflow is 1.9~s (15\%) faster; the mean is pulled level
+  by latency outliers (Fig.~\ref{fig:scatter}).
+
+  \item \textbf{Latency outliers come from memory pressure, and they land on the
+  first object of an image.} The most expensive object in each image cost a mean of
+  14.9~s of model time against 11.2~s for the rest, and a single object reached
+  42.3~s of inference. With 16 GB of unified memory the first request of a session
+  pays weight loading and swapping, and that cost is charged to whichever object is
+  annotated first. It is a device artefact of our setup, not a property of the model.
+
+  \item \textbf{SAM 2 breaks objects into disjoint regions, and pays for it.} In 26 of
+  79 objects SAM 2 returned more connected regions than the reference mask (8
+  references are multi-region themselves); the extreme case is a bus returned as 27
+  regions. On those objects mean IoU is $0.769$ against $0.842$ where the mask is a
+  single region (Fig.~\ref{fig:fragmentation}). The manual outline is a single region
+  on 69 of 79 objects. This matches the annotator's impression that objects with
+  several sub-parts (bench slats, an oven with racks, a person holding things) are
+  where the model needs the most correction.
+
+  \item \textbf{Object size changes who wins.} SAM 2 is better on small objects
+  ($0.799$ vs $0.783$ under 1\% of the frame, $0.837$ vs $0.814$ between 1 and 10\%),
+  where drawing is fiddly, and worse on the largest ones ($0.812$ vs $0.877$ over
+  10\%), where a whole-object prompt tends to take the container as well. The bowl in
+  Fig.~\ref{fig:cover} is the clearest case: SAM 2 segmented the plate instead of
+  the food, IoU $0.460$ against $0.976$ for the outline.
+
+  \item \textbf{The reference masks are not a clean ceiling.} On 17 objects (22\%) the
+  two methods agree with each other better than either agrees with COCO: $0.883$
+  between methods against $0.736$ and $0.730$ against the reference. The annotator
+  followed the visible object boundary and deliberately did not imitate loose COCO
+  masks, so part of both methods' error is disagreement with the reference rather than
+  with the image. Median predicted/reference area ratios ($0.97$ for SAM 2, $1.03$ for
+  the outline) show no systematic scale bias, so the disagreement is about boundary
+  placement, not object extent.
+\end{enumerate}
+
+\begin{figure}[htb]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/m2/fragmentation.png}
+\caption{Left: how many disjoint regions each mask contains. The reference is mostly a
+single region; SAM 2 is not. Right: the IoU cost of returning a fragmented mask,
+computed within SAM 2's own results.}
+\label{fig:fragmentation}
+\end{figure}
+
+\begin{figure}[htb]
+\centering
+\includegraphics[width=0.7\linewidth]{figures/m2/qualitative_success_fragment.png}
+\caption{Top: a clean, single object, where prompting and tracing agree closely. Bottom:
+bench slats returned by SAM 2 as separate regions ($0.372$) while the traced outline
+stays one piece ($0.897$). The red contour is the COCO reference drawn over both
+predictions.}
+\label{fig:success}
+\end{figure}
+
+\begin{figure}[htb]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/m2/qualitative_cover_reference.png}
+\caption{Top: the prompt took the plate rather than the food, so SAM 2 over-covers
+($0.460$ vs $0.976$ for the outline). Bottom: both methods agree with each other
+($0.945$) and disagree with a loose COCO reference, which is the reference-quality
+caveat in numbers rather than in prose.}
+\label{fig:cover}
+\end{figure}\section{Challenges \& Deviations from the M1 Plan}
 \label{sec:challenges}
-The local subset and mask export are ready, and the model/checkpoint now produce
-a real mask through the API. However, installation and a one-image smoke test
-do not establish annotation quality or time savings. The manual baseline and
-paired evaluation remain behind the software implementation. M2 therefore
-prioritized a reproducible data/API path and persisted metrics; experimental
-validation is still incomplete. COCO source images and derived masks remain
-local and ignored by Git; the tracked data guide describes how to reproduce
-them.
+\begin{itemize}[leftmargin=*]
+  \item \textbf{The baseline is an outline, not only a polygon.} The plan specified a
+  polygon baseline. Tracing with a graphics tablet produced freehand outlines in 75 of
+  79 objects and clicked polygons in 4; the tool scores the union of the drawn rings
+  either way, so the comparison remains a manual-boundary baseline, but it is a
+  tabletraced outline rather than a vertex-by-vertex polygon.
+  \item \textbf{Device memory limits the timing claim.} The 16 GB laptop swaps while
+  loading the model, so the first object of each session carries several seconds of
+  load time. We report this rather than subtract it, because subtracting would require
+  a clean warm-up protocol we did not run. A repeat measurement with a warm model, or
+  on a machine with more memory, is needed before the wall-clock comparison is final.
+  \item \textbf{One annotator, no inter-annotator agreement.} All 79 objects were
+  annotated by one team member. Within-annotator consistency is what the paired
+  comparison relies on, but we cannot separate annotator skill from workflow, and the
+  sample size (79 objects, 45 categories) does not support per-category claims beyond
+  the largest groups.
+  \item \textbf{Reference-mask quality varies.} Some COCO masks follow the object
+  tightly, others cut off parts or include surroundings. Scoring both methods against
+  the same masks is fair, but it depresses absolute IoU and it makes the 17
+  disagreement cases above a methodological point worth reporting, not a model failure.
+  \item \textbf{The workflow is slower than expected.} Prompting was assumed to be
+  clearly faster. It is faster in interaction and at the median, but not clearly faster
+  in wall-clock, which changed the shape of the M3 plan below.
+\end{itemize}
 
 \section{Updated Work Breakdown \& MVP Status}
 \label{sec:workbreakdown}
-The software portion of the MVP is implemented, but the M1 minimum viable
-experimental deliverable has not been reached: the fixed-sample manual and
-prompted masks, paired timing data, and comparative metrics are still missing.
-The team must complete these measurements before drawing conclusions in M3.
-Because the team has two members, Student B combines the planned model/tool
-and evaluation/integration responsibilities.
+The M1 minimum-viable deliverable has been reached: both conditions run end-to-end on
+a fixed sample, every accepted mask is scored against the matching COCO instance, and
+the paired comparison is computed from stored records rather than from a spreadsheet.
+Student A annotated the 79 objects in both conditions on the 20-image sample and
+maintains the dataset and evaluation scripts; Student B built the annotation
+application, the scoring pipeline and the reporting tooling. Because the team has two
+members, responsibilities are combined relative to the original three-member plan.
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering
 \caption{Updated two-member milestone allocation and status.}
 \label{tab:tasks}
-\begin{tabular}{@{}p{0.20\linewidth}p{0.35\linewidth}p{0.35\linewidth}@{}}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.14\linewidth}>{\raggedright\arraybackslash}p{0.38\linewidth}>{\raggedright\arraybackslash}p{0.38\linewidth}@{}}
 \toprule
 \textbf{Milestone} & \textbf{Student A} & \textbf{Student B} \\
 \midrule
-M2 (current) &
-COCO subset and manual-baseline protocol prepared; polygon measurements remain pending. &
-React/FastAPI workflow implemented and one SAM 2 inference smoke test completed; evaluated samples remain pending. \\
+M2 (complete) &
+COCO subset and ground-truth export; annotation of 79 objects in both conditions;
+dataset and evaluation scripts. &
+React/FastAPI annotation tool, SAM 2.1 integration, mask scoring, record storage,
+report and analysis tooling. \\
 M3 (planned) &
-Complete the manual polygon baseline on the fixed sample and record time consistently. &
-Install and validate SAM 2.1, complete prompted annotations, audit metrics, and produce the comparison and qualitative examples. \\
+Second annotator pass for inter-annotator agreement; warm-model timing run; error
+taxonomy on the failing objects. &
+Box and multi-point prompt comparison; memory-aware timing; final figures and
+qualitative gallery. \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -172,20 +310,23 @@ Install and validate SAM 2.1, complete prompted annotations, audit metrics, and 
 \section{Next Steps}
 \label{sec:next}
 \begin{enumerate}[leftmargin=*]
-  \item Review real masks from point- and box-prompt runs and verify the
-  accept-and-save path against the matching ground-truth masks.
-  \item Select and record the fixed evaluation sample and target annotation IDs
-  before either method is run; do not reveal ground truth during prompt choice.
-  \item Collect paired manual polygon and prompted masks and times using the
-  same timer definition. Record device, model/checkpoint identity, prompts,
-  failures, and any excluded cases.
-  \item Run the evaluator, verify per-instance mask dimensions and IDs, and
-  report mean/median annotation time, mean IoU and Dice, and representative
-  successes and failures. Avoid time-savings claims until these measurements
-  are complete.
+  \item Repeat the timing measurement with a warm model and a fixed image order, so
+  the load and swap cost is separated from per-object latency; report both.
+  \item Add a second annotator on a subset (about 20 objects) to estimate
+  inter-annotator IoU, which is the natural ceiling for interpreting the 0.82 means.
+  \item Compare prompt strategies on the same objects (single point, points plus box,
+  box only) to see whether the 5.3 attempts per object can be reduced; that is the
+  metric where the workflow could win wall-clock time.
+  \item Classify the 26 fragmented and 17 reference-disagreement objects into an error
+  taxonomy (multi-part objects, container-versus-content, thin structures) and report
+  counts per mode.
+  \item Keep the same paired protocol and the same evaluator for the final report; the
+  numbers in this report are regenerated by the tracked scripts, not transcribed.
 \end{enumerate}
 
+{\small
 \bibliographystyle{unsrtnat}
 \bibliography{references}
+}
 
 \end{document}
