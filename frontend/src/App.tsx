@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type FormEvent,
   type PointerEvent,
 } from "react";
 import { compositeMaskPixels } from "./maskOverlay.mjs";
@@ -369,6 +370,9 @@ function App() {
   const [isExporting, setIsExporting] = useState(false);
   /** Why the last export was refused, shown beside the Export button itself. */
   const [exportError, setExportError] = useState<string | null>(null);
+  /** Image id typed into the jump field, so a chosen image is reachable without
+      scrolling a 291-entry dropdown. */
+  const [jumpImageId, setJumpImageId] = useState("");
   /** Result row whose saved mask is being previewed. */
   const [previewResult, setPreviewResult] = useState<ResultRow | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number | null>(null);
@@ -1000,6 +1004,23 @@ function App() {
     } finally {
       setIsLoadingCocoImage(false);
     }
+  }
+
+  function jumpToImageId(event: FormEvent) {
+    event.preventDefault();
+    const typed = jumpImageId.trim();
+    if (!typed) return;
+    const imageId = Number(typed);
+    if (!Number.isInteger(imageId) || imageId <= 0) {
+      setError(`“${typed}” is not an image id. Enter a number, for example 33114.`);
+      return;
+    }
+    if (!cocoImages.some((image) => image.id === imageId)) {
+      setError(`Image ${imageId} is not in the COCO subset.`);
+      return;
+    }
+    setJumpImageId("");
+    void loadCocoImage(imageId);
   }
 
   function startAnnotation() {
@@ -1971,27 +1992,52 @@ function App() {
               ))}
             </div>
             {mediaMode === "image" ? (
-              <label className="coco-sample-select">
-                <span>COCO sample</span>
-                <select
-                  aria-label="Choose a COCO validation image"
-                  disabled={!cocoImages.length || isLoadingCocoImage}
-                  onChange={(event) => {
-                    if (event.currentTarget.value)
-                      void loadCocoImage(Number(event.currentTarget.value));
-                  }}
-                  value={selectedCocoImageId ?? ""}
-                >
-                  <option value="">
-                    {cocoImages.length ? "Select image…" : "Dataset unavailable"}
-                  </option>
-                  {cocoImages.map((image) => (
-                    <option key={image.id} value={image.id}>
-                      {image.id} · {image.file_name}
+              <>
+                <label className="coco-sample-select">
+                  <span>COCO sample</span>
+                  <select
+                    aria-label="Choose a COCO validation image"
+                    disabled={!cocoImages.length || isLoadingCocoImage}
+                    onChange={(event) => {
+                      if (event.currentTarget.value)
+                        void loadCocoImage(Number(event.currentTarget.value));
+                    }}
+                    value={selectedCocoImageId ?? ""}
+                  >
+                    <option value="">
+                      {cocoImages.length ? "Select image…" : "Dataset unavailable"}
                     </option>
-                  ))}
-                </select>
-              </label>
+                    {cocoImages.map((image) => (
+                      <option key={image.id} value={image.id}>
+                        {image.id} · {image.file_name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <form className="coco-jump" onSubmit={jumpToImageId}>
+                  <label className="coco-jump-label" htmlFor="coco-jump-id">
+                    Jump to id
+                  </label>
+                  <div className="coco-jump-row">
+                    <input
+                      disabled={!cocoImages.length || isLoadingCocoImage}
+                      id="coco-jump-id"
+                      inputMode="numeric"
+                      onChange={(event) => setJumpImageId(event.currentTarget.value)}
+                      placeholder="e.g. 33114"
+                      type="text"
+                      value={jumpImageId}
+                    />
+                    <button
+                      className="coco-jump-button"
+                      disabled={!cocoImages.length || isLoadingCocoImage || !jumpImageId.trim()}
+                      type="submit"
+                    >
+                      Go
+                    </button>
+                  </div>
+                </form>
+              </>
             ) : (
               <label className="video-upload-button">
                 {isPreparingVideo ? "Preparing…" : videoFile?.name ?? "Choose MP4"}

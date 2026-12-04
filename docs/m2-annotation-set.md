@@ -30,3 +30,5 @@ Selection: greedy set cover over scene families (transport, large animals, pets 
 Annotating every object in both conditions is 91 × 2 ≈ 182 scored masks, roughly 61 minutes of prompting and tracing per person at 20 s per object.
 
 Split the list between annotators in alternating blocks, so every student records both conditions: the per-annotator report then compares methods within each student, which is the comparison the timing claim rests on.
+
+Reach each image with the **Jump to id** field beside the image picker — type the id and press Enter. The picker itself lists all 291 subset images.
