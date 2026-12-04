@@ -8,6 +8,7 @@ import {
   type PointerEvent,
 } from "react";
 import { compositeMaskPixels } from "./maskOverlay.mjs";
+import { visibleLayers } from "./canvasLayers.mts";
 import { ResultsPage, type ResultsResponse, type ResultRow } from "./ResultsPage";
 import { SavedMaskPreview } from "./SavedMaskPreview";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -399,6 +400,11 @@ function App() {
     };
   const activeObjectPrompts =
     mediaMode === "video" ? activeVideoFramePrompts : activeImagePrompts;
+  // Which condition's marks belong on the canvas, in the panel and on the rows.
+  const layers = useMemo(
+    () => visibleLayers(mediaMode, annotationApproach),
+    [mediaMode, annotationApproach],
+  );
   const activeTarget = useMemo(
     () => trackedObjects.find((object) => object.id === activeTrackedObjectId),
     [trackedObjects, activeTrackedObjectId],
@@ -645,28 +651,36 @@ function App() {
     };
     const drawPrompts = () => {
       if (!active) return;
-      if (mediaMode === "video") {
-        trackedObjects.forEach((object) => {
-          const prompt = videoPrompts[object.id]?.[currentVideoFrame];
-          if (!prompt) return;
-          if (prompt.box) drawBox(prompt.box, object.color);
-          drawPoints(prompt.points, object.color);
-        });
-        if (draftBox) drawBox(draftBox, "#fbbf24");
-      } else {
-        trackedObjects.forEach((object) => {
-          const prompt = imagePrompts[object.id];
-          if (!prompt) return;
-          if (prompt.box) drawBox(prompt.box, object.color);
-          drawPoints(prompt.points, object.color);
-        });
-        if (draftBox) drawBox(draftBox, "#fbbf24");
+      // One condition at a time on the canvas. Drawing the SAM2 points and the
+      // manual outline together left two sets of marks over the object, and the
+      // annotator could not tell which of them the next click belonged to.
+      if (layers.prompts) {
+        if (mediaMode === "video") {
+          trackedObjects.forEach((object) => {
+            const prompt = videoPrompts[object.id]?.[currentVideoFrame];
+            if (!prompt) return;
+            if (prompt.box) drawBox(prompt.box, object.color);
+            drawPoints(prompt.points, object.color);
+          });
+        } else {
+          trackedObjects.forEach((object) => {
+            const prompt = imagePrompts[object.id];
+            if (!prompt) return;
+            if (prompt.box) drawBox(prompt.box, object.color);
+            drawPoints(prompt.points, object.color);
+          });
+        }
       }
+      if (layers.draftBox && draftBox) drawBox(draftBox, "#fbbf24");
 
       // Finished parts and the ring in progress: every piece of the object stays
       // visible so a second disconnected part adds to the first rather than
       // replacing it.
-      const ringsToDraw = outline && outline.length ? [...outlineParts, outline] : outlineParts;
+      const ringsToDraw = !layers.rings
+        ? []
+        : outline && outline.length
+          ? [...outlineParts, outline]
+          : outlineParts;
       if (ringsToDraw.length) {
         ringsToDraw.forEach((ring, ringIndex) => {
           context.beginPath();
@@ -698,8 +712,12 @@ function App() {
       }
     };
 
-    const masks =
-      mediaMode === "video"
+    // The SAM2 masks are the prompting condition's result. Leaving them on screen
+    // while the outline is traced would hand the model's own answer to the baseline
+    // it is being compared against, so they belong to the prompting view only.
+    const masks = !layers.masks
+      ? []
+      : mediaMode === "video"
         ? trackedObjects.flatMap((object) => {
             const encoded = videoMasks[object.id]?.[currentVideoFrame];
             return encoded ? [{ encoded, color: object.color }] : [];
@@ -792,6 +810,8 @@ function App() {
     };
   }, [
     activeTarget,
+    annotationApproach,
+    layers,
     currentVideoFrame,
     draftBox,
     imageMasks,
@@ -878,6 +898,14 @@ function App() {
     videoRef.current?.pause();
     setIsVideoPlaying(false);
     setMediaMode("video");
+    // Video mode has no manual-outline condition: it scores against an image's
+    // ground truth, so leaving the outline approach selected would offer tools that
+    // cannot be scored.
+    setAnnotationApproach("sam2");
+    setTool("positive");
+    setOutline(null);
+    setOutlineParts([]);
+    setOutlineResult(null);
     setVideoFile(nextFile);
     setVideoFrames([]);
     setVideoDuration(null);
@@ -1530,6 +1558,51 @@ function App() {
     setAnnotationSeconds(null);
     setSavedAnnotation(null);
     annotationStart.current = null;
+    // The row shows the score the cleared mask earned; leaving it there claims a
+    // result that no longer exists.
+    setTrackedObjects((current) =>
+      current.map((object) =>
+        object.id === activeTrackedObjectId ? { ...object, iou: undefined } : object,
+      ),
+    );
+  }
+
+  /** Clear whatever the active condition put on the canvas. */
+  function clearActiveCondition() {
+    if (layers.outline) {
+      clearOutline();
+      return;
+    }
+    clearPrompts();
+  }
+
+  /** Reset one target's work without switching away from it. */
+  function clearObjectWork(objectId: number) {
+    setImagePrompts((current) => {
+      const next = { ...current };
+      delete next[objectId];
+      return next;
+    });
+    setImageMasks((current) => {
+      const next = { ...current };
+      delete next[objectId];
+      return next;
+    });
+    setTrackedObjects((current) =>
+      current.map((object) =>
+        object.id === objectId ? { ...object, iou: undefined } : object,
+      ),
+    );
+    if (objectId !== activeTrackedObjectId) return;
+    setMask(null);
+    setError(null);
+    setInferenceMs(null);
+    setTotalInferenceMs(0);
+    setInferenceRuns(0);
+    setAnnotationSeconds(null);
+    setSavedAnnotation(null);
+    annotationStart.current = null;
+    if (annotationApproach === "outline") clearOutline();
   }
 
   async function runSegmentation() {
@@ -1909,7 +1982,14 @@ function App() {
               <button
                 aria-pressed={mediaMode === "video"}
                 className={`mode-button ${mediaMode === "video" ? "selected" : ""}`}
-                onClick={() => setMediaMode("video")}
+                onClick={() => {
+                  setMediaMode("video");
+                  setAnnotationApproach("sam2");
+                  setTool("positive");
+                  setOutline(null);
+                  setOutlineParts([]);
+                  setOutlineResult(null);
+                }}
                 type="button"
               >
                 Video
@@ -1943,27 +2023,29 @@ function App() {
                 {showReferenceMask ? "Hide reference mask" : "Show reference mask"}
               </button>
             )}
-            <div className="tool-group" role="group" aria-label="Annotation approach">
-              {(["sam2", "outline"] as const).map((approach) => (
-                <button
-                  aria-pressed={annotationApproach === approach}
-                  className={`mode-button ${annotationApproach === approach ? "selected" : ""}`}
-                  key={approach}
-                  onClick={() => {
-                    setAnnotationApproach(approach);
-                    // Each approach keeps its own tools; leaving the outline state
-                    // behind would score rings drawn for the other condition.
-                    setOutline(null);
-                    setOutlineParts([]);
-                    setOutlineResult(null);
-                    setTool(approach === "sam2" ? "positive" : "polygon");
-                  }}
-                  type="button"
-                >
-                  {approach === "sam2" ? "SAM2 prompts" : "Manual outline"}
-                </button>
-              ))}
-            </div>
+            {mediaMode === "image" && (
+              <div className="tool-group" role="group" aria-label="Annotation approach">
+                {(["sam2", "outline"] as const).map((approach) => (
+                  <button
+                    aria-pressed={annotationApproach === approach}
+                    className={`mode-button ${annotationApproach === approach ? "selected" : ""}`}
+                    key={approach}
+                    onClick={() => {
+                      setAnnotationApproach(approach);
+                      // Each approach keeps its own tools; leaving the outline state
+                      // behind would score rings drawn for the other condition.
+                      setOutline(null);
+                      setOutlineParts([]);
+                      setOutlineResult(null);
+                      setTool(approach === "sam2" ? "positive" : "polygon");
+                    }}
+                    type="button"
+                  >
+                    {approach === "sam2" ? "SAM2 prompts" : "Manual outline"}
+                  </button>
+                ))}
+              </div>
+            )}
             <div
               className="tool-group"
               role="group"
@@ -2051,18 +2133,29 @@ function App() {
             )}
             <button
               className="text-button"
-              onClick={clearPrompts}
+              onClick={clearActiveCondition}
               type="button"
+              title={
+                layers.outline
+                  ? "Discard the outline drawn for this object"
+                  : "Discard the prompts and mask for this object"
+              }
               disabled={
-                mediaMode === "video"
-                  ? !videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] &&
-                    !Object.keys(videoMasks).length
-                  : !imagePrompts[activeTrackedObjectId] &&
-                    !imageMasks[activeTrackedObjectId] &&
-                    !mask
+                layers.outline
+                  ? !outline &&
+                    outlineParts.length === 0 &&
+                    !outlineResult
+                  : mediaMode === "video"
+                    ? !videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] &&
+                      !Object.keys(videoMasks).length
+                    : !imagePrompts[activeTrackedObjectId] &&
+                      !imageMasks[activeTrackedObjectId] &&
+                      !mask
               }
             >
-              Clear
+              {layers.outline
+                ? "Clear outline"
+                : "Clear prompts"}
             </button>
           </div>
 
@@ -2365,8 +2458,10 @@ function App() {
                 <h2>Guide the mask</h2>
               </div>
               <span className="count-badge">
-                {activeObjectPrompts.points.length +
-                  (activeObjectPrompts.box ? 1 : 0)}
+                {layers.outline
+                  ? outlineParts.length + (outline && outline.length ? 1 : 0)
+                  : activeObjectPrompts.points.length +
+                    (activeObjectPrompts.box ? 1 : 0)}
               </span>
             </div>
             {/* The primary action sits at the top of the card: with many points the
@@ -2519,6 +2614,13 @@ function App() {
                         ? objectPrompts.points.length +
                           (objectPrompts.box ? 1 : 0)
                         : 0;
+                  const objectHasWork =
+                    mediaMode === "video"
+                      ? objectPromptCount > 0
+                      : annotationApproach === "outline"
+                        ? object.id === activeTrackedObjectId &&
+                          (outlineParts.length > 0 || !!outline || !!outlineResult)
+                        : !!objectPrompts || !!imageMasks[object.id];
                   return (
                     <div className="tracking-object-row" key={object.id}>
                       <button
@@ -2544,26 +2646,62 @@ function App() {
                         <i style={{ backgroundColor: object.color }} />
                         {object.name}
                         <span>
-                          {object.iou !== undefined
-                            ? `IoU ${object.iou.toFixed(3)}`
-                            : mediaMode === "video"
-                              ? `${objectPromptCount} frames`
-                              : `${objectPromptCount} prompts`}
+                          {mediaMode === "image" &&
+                          annotationApproach === "outline" ? (
+                            object.id !== activeTrackedObjectId
+                              ? "—"
+                              : outlineResult
+                                ? `IoU ${outlineResult.iou.toFixed(3)}`
+                                : outlineParts.length
+                                  ? `${outlineParts.length} part${
+                                      outlineParts.length === 1 ? "" : "s"
+                                    }`
+                                  : (outline?.length ?? 0) >= 3
+                                    ? "open outline"
+                                    : "no outline"
+                          ) : object.iou !== undefined ? (
+                            `IoU ${object.iou.toFixed(3)}`
+                          ) : mediaMode === "video" ? (
+                            `${objectPromptCount} frames`
+                          ) : (
+                            `${objectPromptCount} prompts`
+                          )}
                         </span>
                       </button>
                       <button
-                        aria-label={`Remove ${object.name}`}
+                        aria-label={
+                          mediaMode === "video"
+                            ? `Remove ${object.name}`
+                            : `Clear ${object.name}'s ${
+                                annotationApproach === "outline" ? "outline" : "prompts"
+                              }`
+                        }
                         className="remove-object-button"
                         disabled={
-                          object.annId !== undefined ||
-                          trackedObjects.length <= 1 ||
-                          isRunning
+                          mediaMode === "video"
+                            ? object.annId !== undefined ||
+                              trackedObjects.length <= 1 ||
+                              isRunning
+                            : !objectHasWork || isRunning
                         }
-                        onClick={() => removeTrackedObject(object.id)}
+                        onClick={() => {
+                          // Seeded targets are fixed COCO annotations, so the row's
+                          // action cannot be "remove the object"; it resets that
+                          // target's work in the condition being annotated.
+                          if (mediaMode === "video") {
+                            removeTrackedObject(object.id);
+                            return;
+                          }
+                          clearObjectWork(object.id);
+                        }}
                         title={
-                          object.annId !== undefined
-                            ? "Seeded from ground truth; cannot be removed"
-                            : undefined
+                          mediaMode === "video"
+                            ? object.annId !== undefined
+                              ? "Seeded from ground truth; cannot be removed"
+                              : undefined
+                            : annotationApproach === "outline"
+                              ? "Discard the outline drawn for this object"
+                              : "Discard this object's prompts and mask"
                         }
                         type="button"
                       >
@@ -2588,8 +2726,9 @@ function App() {
                   </span>
                 </p>
               )}
-              {(activeObjectPrompts.points.length > 0 ||
-                activeObjectPrompts.box) && (
+              {(layers.promptChips) &&
+                (activeObjectPrompts.points.length > 0 ||
+                  activeObjectPrompts.box) && (
                 <div className="video-prompt-list">
                   {activeObjectPrompts.points.map((point, index) => (
                       <div
