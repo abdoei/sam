@@ -39,6 +39,8 @@ type Props = {
   results: ResultsResponse | null;
   loading: boolean;
   isExporting: boolean;
+  /** Why the last export attempt was refused, shown next to the button. */
+  exportError?: string | null;
   onExport: () => void;
   onPreview: (row: ResultRow) => void;
 };
@@ -54,6 +56,7 @@ export function ResultsPage({
   results,
   loading,
   isExporting,
+  exportError,
   onExport,
   onPreview,
 }: Props) {
@@ -95,6 +98,16 @@ export function ResultsPage({
             Every saved annotation across the COCO subset, scored against the
             ground-truth mask. Click a row to inspect the mask that was stored.
           </p>
+          {exportError && (
+            <p className="error-message" role="alert">
+              {exportError}
+            </p>
+          )}
+          {!loading && !total && (
+            <p className="helper-text" role="status">
+              Nothing to export yet — accept an annotation and it will appear here.
+            </p>
+          )}
         </div>
         <button
           className="primary-button export-button"

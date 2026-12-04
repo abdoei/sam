@@ -13,8 +13,10 @@ polygonising them would alter what was actually measured.
 
 import argparse
 import csv
+import getpass
 import hashlib
 import json
+import os
 import platform
 import sys
 from datetime import UTC, datetime
@@ -211,11 +213,16 @@ def export(
     methods: list[str],
     output_dir: Path,
     stem: str,
+    annotator: str | None = None,
 ) -> list[Path]:
     subset = load_subset()
     output_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     summaries: dict[str, Any] = {}
+    # Who produced this run travels with the archive: two students' archives carry
+    # different annotators, so merging them compares students rather than reporting
+    # one student's masks as a disagreement with another's.
+    resolved_annotator = annotator or os.environ.get("SAM2_ANNOTATOR") or getpass.getuser()
 
     for method in methods:
         if method not in EVALUATION_METHODS:
@@ -236,6 +243,7 @@ def export(
         manifest = {
             "export_version": EXPORT_VERSION,
             "method": method,
+            "annotator": resolved_annotator,
             "generated_utc": datetime.now(UTC).isoformat(timespec="seconds"),
             "python": sys.version.split()[0],
             "platform": platform.platform(),
@@ -296,6 +304,12 @@ def parse_args() -> argparse.Namespace:
         default=datetime.now(UTC).strftime("annotations-%Y%m%d-%H%M%S"),
         help="Filename prefix, so repeated exports do not overwrite each other",
     )
+    parser.add_argument(
+        "--annotator",
+        default=None,
+        help="Who produced these annotations (default: $SAM2_ANNOTATOR, then the system "
+        "user). Recorded in each manifest so several students' exports stay distinct.",
+    )
     return parser.parse_args()
 
 
@@ -314,7 +328,7 @@ def main() -> None:
                 "No annotated records found for any condition; annotate something first."
             )
 
-    written = export(methods, args.out, args.stem)
+    written = export(methods, args.out, args.stem, annotator=args.annotator)
     for path in written:
         print(f"{path}  ({path.stat().st_size / 1024:.1f} KiB)")
 

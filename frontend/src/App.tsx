@@ -367,6 +367,8 @@ function App() {
   const [isResultsLoading, setIsResultsLoading] = useState(true);
   const [resultsVersion, setResultsVersion] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
+  /** Why the last export was refused, shown beside the Export button itself. */
+  const [exportError, setExportError] = useState<string | null>(null);
   /** Result row whose saved mask is being previewed. */
   const [previewResult, setPreviewResult] = useState<ResultRow | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number | null>(null);
@@ -1031,7 +1033,7 @@ function App() {
 
   async function downloadResults() {
     setIsExporting(true);
-    setError(null);
+    setExportError(null);
     try {
       const response = await fetch("/api/export");
       if (!response.ok) {
@@ -1047,11 +1049,17 @@ function App() {
       link.click();
       URL.revokeObjectURL(link.href);
     } catch (reason: unknown) {
-      setError(
+      // The reason goes next to the button that was pressed. The annotate view's
+      // banner is hidden while the results page is open, so routing it there made a
+      // refused export look like a click that did nothing.
+      setExportError(
         reason instanceof Error
           ? `Export failed: ${reason.message}`
           : "Export failed.",
       );
+      // A refusal usually means the page is showing records the backend no longer
+      // has; refetch so the summary and the button agree with what is on disk.
+      setResultsVersion((current) => current + 1);
     } finally {
       setIsExporting(false);
     }
@@ -1833,6 +1841,7 @@ function App() {
       {activePage === "results" && (
         <>
           <ResultsPage
+            exportError={exportError}
             isExporting={isExporting}
             loading={isResultsLoading}
             onExport={() => void downloadResults()}

@@ -202,7 +202,20 @@ def download_export(methods: str | None = None) -> Response:
             detail=f"Unknown method(s): {', '.join(unknown)}",
         )
     if not requested:
-        requested = sorted(EVALUATION_METHODS)
+        # Export what exists, not what is theoretically exportable: a run with only
+        # one condition recorded must still produce an archive, instead of failing
+        # because the other condition has nothing in it yet.
+        requested = [
+            method
+            for method in sorted(EVALUATION_METHODS)
+            if (evaluation_dir(method) / "records").is_dir()
+            and any((evaluation_dir(method) / "records").glob("*.json"))
+        ]
+        if not requested:
+            raise HTTPException(
+                status_code=409,
+                detail="No annotated records yet; accept an annotation before exporting.",
+            )
 
     with tempfile.TemporaryDirectory(prefix="sam2-export-") as directory:
         try:

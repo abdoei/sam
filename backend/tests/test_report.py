@@ -256,3 +256,119 @@ def test_report_merges_a_directory_with_an_archive(tmp_path, monkeypatch) -> Non
         assert png.is_file() and png.stat().st_size > 1000, name
         assert svg.is_file() and svg.stat().st_size > 1000, name
     assert (out / "paired_comparison.png").is_file()
+
+
+def _write_archive(path: Path, method: str, ann_id: int, iou: float, seconds: float,
+                   annotator: str | None = None) -> Path:
+    predictions = {
+        "images": [{"id": 1, "width": 8, "height": 8}],
+        "categories": [{"id": 3, "name": "object"}],
+        "annotations": [
+            {
+                "id": ann_id,
+                "image_id": 1,
+                "category_id": 3,
+                "area": 4.0,
+                "sam2_annotation": {
+                    "method": method,
+                    "iou": iou,
+                    "dice": iou,
+                    "elapsed_seconds": seconds,
+                },
+            }
+        ],
+    }
+    manifest = {"method": method}
+    if annotator:
+        manifest["annotator"] = annotator
+    with ZipFile(path, "w") as archive:
+        archive.writestr("predictions.json", json.dumps(predictions))
+        archive.writestr("manifest.json", json.dumps(manifest))
+    return path
+
+
+def test_load_archive_reads_a_bundle_of_nested_archives(tmp_path) -> None:
+    # What the app actually downloads: one zip holding one archive per condition.
+    sam2 = _write_archive(tmp_path / "annotations-sam2.zip", "sam2", 1, 0.9, 5.0)
+    polygon = _write_archive(tmp_path / "annotations-polygon.zip", "polygon", 1, 0.7, 20.0)
+    bundle = tmp_path / "annotations-all.zip"
+    with ZipFile(bundle, "w") as archive:
+        archive.write(sam2, arcname=sam2.name)
+        archive.write(polygon, arcname=polygon.name)
+
+    results = load_archive(bundle)
+
+    assert {result.method for result in results} == {"sam2", "polygon"}
+    assert all("annotations-all.zip" in result.source for result in results)
+
+
+def test_two_annotators_annotating_the_same_object_are_two_measurements(tmp_path) -> None:
+    alice = _write_archive(tmp_path / "alice-sam2.zip", "sam2", 1, 0.9, 5.0, "alice")
+    bob = _write_archive(tmp_path / "bob-sam2.zip", "sam2", 1, 0.6, 9.0, "bob")
+
+    # Same annotation, different numbers: measured by two people, not a conflict.
+    dataset = merge([alice, bob])
+
+    assert dataset.annotators() == ["alice", "bob"]
+    assert len(dataset.results) == 2
+
+
+def test_one_annotators_conflicting_records_still_raise(tmp_path) -> None:
+    first = _write_archive(tmp_path / "a-sam2.zip", "sam2", 1, 0.9, 5.0, "alice")
+    rerun = _write_archive(tmp_path / "b-sam2.zip", "sam2", 1, 0.4, 9.0, "alice")
+
+    with pytest.raises(ValueError, match="by annotator 'alice'"):
+        merge([first, rerun])
+
+
+def test_a_source_label_overrides_the_manifest(tmp_path) -> None:
+    archive = _write_archive(tmp_path / "annotations-sam2.zip", "sam2", 1, 0.9, 5.0, "bob")
+
+    dataset = merge([(archive, "alice")])
+
+    assert dataset.annotators() == ["alice"]
+
+
+def test_pooled_paired_comparison_counts_every_annotators_pairs(tmp_path) -> None:
+    sam2_a = _write_archive(tmp_path / "a-sam2.zip", "sam2", 1, 0.9, 5.0, "alice")
+    poly_a = _write_archive(tmp_path / "a-polygon.zip", "polygon", 1, 0.7, 20.0, "alice")
+    sam2_b = _write_archive(tmp_path / "b-sam2.zip", "sam2", 1, 0.6, 9.0, "bob")
+    poly_b = _write_archive(tmp_path / "b-polygon.zip", "polygon", 1, 0.5, 15.0, "bob")
+
+    pair = paired_comparison(merge([sam2_a, poly_a, sam2_b, poly_b]))
+
+    assert pair is not None
+    assert pair["count"] == 2, "one pair per annotator, not one per annotation id"
+    assert pair["annotators"] == ["alice", "bob"]
+    assert pair["mean_iou_sam2"] == pytest.approx(0.75)
+    assert pair["mean_iou_polygon"] == pytest.approx(0.60)
+
+
+def test_report_labels_each_students_archive(tmp_path, monkeypatch) -> None:
+    import sys
+
+    from scripts.report import main as report_main
+
+    alice = _write_archive(tmp_path / "annotations-all(1).zip", "sam2", 1, 0.9, 5.0)
+    bob = _write_archive(tmp_path / "annotations-all(2).zip", "sam2", 1, 0.6, 9.0)
+    out = tmp_path / "report"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "report",
+            f"alice={alice}",
+            f"bob={bob}",
+            "--out",
+            str(out),
+        ],
+    )
+    report_main()
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["annotators"] == ["alice", "bob"]
+    assert summary["by_annotator"]["alice"]["methods"]["sam2"]["iou"]["mean"] == pytest.approx(0.9)
+    assert summary["by_annotator"]["bob"]["methods"]["sam2"]["iou"]["mean"] == pytest.approx(0.6)
+    assert (out / "annotator_comparison.png").is_file()
+    markdown = (out / "summary.md").read_text()
+    assert "Comparison between annotators" in markdown

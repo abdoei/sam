@@ -22,7 +22,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from app.coco import EVALUATION_METHODS, evaluation_dir  # noqa: E402
-from scripts.results_dataset import Dataset, merge, to_rows  # noqa: E402
+from scripts.results_dataset import (  # noqa: E402
+    AnnotationResult,
+    Dataset,
+    Source,
+    merge,
+    to_rows,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 METHOD_STYLES = {
@@ -51,56 +57,104 @@ def _describe(values: list[float]) -> dict[str, Any]:
     }
 
 
+def _method_summary(results: list[AnnotationResult]) -> dict[str, Any]:
+    ious = [result.iou for result in results]
+    dices = [result.dice for result in results]
+    times = [
+        result.elapsed_seconds
+        for result in results
+        if result.elapsed_seconds is not None
+    ]
+    by_category: dict[str, list[float]] = {}
+    for result in results:
+        by_category.setdefault(result.category_name, []).append(result.iou)
+    return {
+        "images": len({result.image_id for result in results}),
+        "categories": sorted(by_category),
+        "iou": _describe(ious),
+        "dice": _describe(dices),
+        "seconds": _describe(times),
+        "per_category": {
+            name: _describe(values) for name, values in sorted(by_category.items())
+        },
+    }
+
+
 def summarise(dataset: Dataset) -> dict[str, Any]:
-    summary: dict[str, Any] = {"sources": dataset.sources, "methods": {}}
+    """Per-method figures, plus the same figures split by annotator.
+
+    The `methods` block pools every annotator, which answers "how did the method do
+    overall". `by_annotator` keeps each student's measurements apart, because the
+    per-object times of one student say nothing about another's.
+    """
+    summary: dict[str, Any] = {
+        "sources": dataset.sources,
+        "annotators": dataset.annotators(),
+        "methods": {},
+        "by_annotator": {},
+    }
     for method, results in sorted(dataset.by_method().items()):
-        ious = [result.iou for result in results]
-        dices = [result.dice for result in results]
-        times = [
-            result.elapsed_seconds
-            for result in results
-            if result.elapsed_seconds is not None
-        ]
-        by_category: dict[str, list[float]] = {}
+        summary["methods"][method] = _method_summary(results)
+
+    for annotator, results in sorted(dataset.by_annotator().items()):
+        grouped: dict[str, list[AnnotationResult]] = {}
         for result in results:
-            by_category.setdefault(result.category_name, []).append(result.iou)
-        summary["methods"][method] = {
-            "images": len({result.image_id for result in results}),
-            "categories": sorted(by_category),
-            "iou": _describe(ious),
-            "dice": _describe(dices),
-            "seconds": _describe(times),
-            "per_category": {
-                name: _describe(values) for name, values in sorted(by_category.items())
-            },
+            grouped.setdefault(result.method, []).append(result)
+        summary["by_annotator"][annotator] = {
+            "methods": {
+                method: _method_summary(grouped[method]) for method in sorted(grouped)
+            }
         }
 
     pair = paired_comparison(dataset)
     if pair:
         summary["paired"] = pair
+
+    if len(summary["annotators"]) > 1:
+        per_annotator = {
+            annotator: pair
+            for annotator in summary["annotators"]
+            if (pair := paired_comparison(dataset, annotator))
+        }
+        if per_annotator:
+            summary["paired_by_annotator"] = per_annotator
     return summary
 
 
-def paired_comparison(dataset: Dataset) -> dict[str, Any] | None:
-    grouped = dataset.by_method()
+def paired_comparison(
+    dataset: Dataset,
+    annotator: str | None = None,
+) -> dict[str, Any] | None:
+    results = (
+        dataset.results
+        if annotator is None
+        else [result for result in dataset.results if result.annotator == annotator]
+    )
+    grouped: dict[str, list[AnnotationResult]] = {}
+    for result in results:
+        grouped.setdefault(result.method, []).append(result)
     if "sam2" not in grouped or "polygon" not in grouped:
         return None
-    sam2 = {result.ann_id: result for result in grouped["sam2"]}
-    polygon = {result.ann_id: result for result in grouped["polygon"]}
+    # Keyed by annotator *and* annotation: keyed by annotation alone, a second
+    # student's row would overwrite the first's and the pooled count would silently
+    # halve while still looking plausible.
+    sam2 = {(result.annotator, result.ann_id): result for result in grouped["sam2"]}
+    polygon = {(result.annotator, result.ann_id): result for result in grouped["polygon"]}
     shared = sorted(set(sam2) & set(polygon))
     if not shared:
         return None
 
-    iou_sam2 = [sam2[ann_id].iou for ann_id in shared]
-    iou_poly = [polygon[ann_id].iou for ann_id in shared]
+    iou_sam2 = [sam2[key].iou for key in shared]
+    iou_poly = [polygon[key].iou for key in shared]
     timed = [
-        ann_id
-        for ann_id in shared
-        if sam2[ann_id].elapsed_seconds is not None
-        and polygon[ann_id].elapsed_seconds is not None
+        key
+        for key in shared
+        if sam2[key].elapsed_seconds is not None
+        and polygon[key].elapsed_seconds is not None
     ]
     result: dict[str, Any] = {
         "count": len(shared),
+        "annotators": sorted({key[0] for key in shared}),
         "mean_iou_sam2": statistics.fmean(iou_sam2),
         "mean_iou_polygon": statistics.fmean(iou_poly),
         "iou_difference": statistics.fmean(iou_sam2) - statistics.fmean(iou_poly),
@@ -110,8 +164,8 @@ def paired_comparison(dataset: Dataset) -> dict[str, Any] | None:
         "timed_count": len(timed),
     }
     if timed:
-        seconds_sam2 = [sam2[ann_id].elapsed_seconds for ann_id in timed]
-        seconds_poly = [polygon[ann_id].elapsed_seconds for ann_id in timed]
+        seconds_sam2 = [sam2[key].elapsed_seconds for key in timed]
+        seconds_poly = [polygon[key].elapsed_seconds for key in timed]
         mean_sam2 = statistics.fmean(seconds_sam2)
         mean_poly = statistics.fmean(seconds_poly)
         result.update(
@@ -263,68 +317,205 @@ def make_charts(dataset: Dataset, output_dir: Path) -> list[str]:
             axis.text(index, value + 0.02, f"{value:.3f}", ha="center", fontsize=8)
         written += _save(figure, output_dir, "paired_comparison")
 
+    # 6. Annotators side by side, so a student's run is not hidden inside the pool.
+    annotators = dataset.annotators()
+    if len(annotators) > 1:
+        means = {method: {} for method in grouped}
+        seconds = {method: {} for method in grouped}
+        for annotator in annotators:
+            for method, results in sorted(
+                _by_method([r for r in dataset.results if r.annotator == annotator]).items()
+            ):
+                means.setdefault(method, {})[annotator] = statistics.fmean(
+                    [r.iou for r in results]
+                )
+                timed_values = [
+                    r.elapsed_seconds for r in results if r.elapsed_seconds is not None
+                ]
+                seconds.setdefault(method, {})[annotator] = (
+                    statistics.fmean(timed_values) if timed_values else None
+                )
+
+        panels = [("mean IoU", means, (0, 1.02)), ("mean seconds per object", seconds, None)]
+        figure, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+        width = 0.8 / max(1, len(grouped))
+        for axis, (title, values, limits) in zip(axes, panels):
+            for offset, method in enumerate(sorted(grouped)):
+                series = values.get(method, {})
+                positions = [
+                    index + offset * width - (len(grouped) - 1) * width / 2
+                    for index in range(len(annotators))
+                ]
+                heights = [series.get(name) or 0.0 for name in annotators]
+                axis.bar(
+                    positions,
+                    heights,
+                    width=width,
+                    label=_style(method)["label"],
+                    color=_style(method)["color"],
+                    alpha=0.85,
+                )
+                if title == "mean IoU":
+                    for position, height in zip(positions, heights):
+                        axis.text(position, height + 0.02, f"{height:.2f}", ha="center", fontsize=7)
+            axis.set_xticks(range(len(annotators)))
+            axis.set_xticklabels(annotators, fontsize=8)
+            axis.set_title(title, fontsize=10, loc="left")
+            if limits:
+                axis.set_ylim(*limits)
+            axis.grid(axis="y", alpha=0.25)
+        axes[0].legend(frameon=False, fontsize=8)
+        written += _save(figure, output_dir, "annotator_comparison")
+
     return written
 
 
+def _by_method(results: list[AnnotationResult]) -> dict[str, list[AnnotationResult]]:
+    grouped: dict[str, list[AnnotationResult]] = {}
+    for result in results:
+        grouped.setdefault(result.method, []).append(result)
+    return grouped
+
+
+def _method_lines(label: str, stats: dict[str, Any], level: str = "##") -> list[str]:
+    iou = stats["iou"]
+    seconds = stats["seconds"]
+    lines = [
+        f"{level} {label}",
+        "",
+        f"- Annotations: **{iou.get('count', 0)}** across {stats['images']} images",
+        f"- IoU: mean **{iou.get('mean', 0):.3f}**, median {iou.get('median', 0):.3f}, "
+        f"p10–p90 {iou.get('p10', 0):.3f}–{iou.get('p90', 0):.3f}",
+        f"- Dice: mean **{stats['dice'].get('mean', 0):.3f}**",
+    ]
+    if seconds.get("count"):
+        lines.append(
+            f"- Time: mean **{seconds['mean']:.1f}s**, median {seconds['median']:.1f}s, "
+            f"min {seconds['min']:.1f}s, max {seconds['max']:.1f}s"
+        )
+    lines.append("")
+    return lines
+
+
+def _pair_lines(
+    pair: dict[str, Any],
+    heading: str = "## Paired comparison",
+    unit: str = "annotations",
+) -> list[str]:
+    lines = [
+        heading,
+        "",
+        f"Restricted to the {pair['count']} {unit} both conditions covered.",
+        "",
+        f"- Mean IoU: SAM2 {pair['mean_iou_sam2']:.3f} vs polygon "
+        f"{pair['mean_iou_polygon']:.3f} (difference {pair['iou_difference']:+.3f})",
+        f"- SAM2 scored higher on {pair['wins_sam2']}, polygon on "
+        f"{pair['wins_polygon']}, {pair['ties']} ties",
+    ]
+    if pair.get("timed_count"):
+        lines += [
+            f"- Mean time: SAM2 {pair['mean_seconds_sam2']:.1f}s vs polygon "
+            f"{pair['mean_seconds_polygon']:.1f}s",
+            f"- Saved **{pair['mean_seconds_saved']:.1f}s per object** "
+            f"({pair['time_reduction_percent']:.0f}% less), "
+            f"{pair['speedup_factor']:.2f}x faster",
+        ]
+    lines.append("")
+    return lines
+
+
 def _markdown(summary: dict[str, Any]) -> str:
+    annotators = summary.get("annotators") or []
+    by_annotator = summary.get("by_annotator") or {}
+    multiple = len(annotators) > 1
+
     lines = ["# Annotation results", ""]
     lines.append("Sources: " + ", ".join(f"`{source}`" for source in summary["sources"]))
     lines.append("")
-    for method, stats in summary["methods"].items():
-        label = _style(method)["label"]
-        iou = stats["iou"]
-        seconds = stats["seconds"]
-        lines += [
-            f"## {label}",
-            "",
-            f"- Annotations: **{iou.get('count', 0)}** across {stats['images']} images",
-            f"- IoU: mean **{iou.get('mean', 0):.3f}**, median {iou.get('median', 0):.3f}, "
-            f"p10–p90 {iou.get('p10', 0):.3f}–{iou.get('p90', 0):.3f}",
-            f"- Dice: mean **{stats['dice'].get('mean', 0):.3f}**",
-        ]
-        if seconds.get("count"):
-            lines.append(
-                f"- Time: mean **{seconds['mean']:.1f}s**, median {seconds['median']:.1f}s, "
-                f"min {seconds['min']:.1f}s, max {seconds['max']:.1f}s"
-            )
+    if annotators:
+        lines.append("Annotators: " + ", ".join(f"**{name}**" for name in annotators))
         lines.append("")
+
+    pooled_label = " (pooled across annotators)" if multiple else ""
+    for method, stats in summary["methods"].items():
+        lines += _method_lines(_style(method)["label"] + pooled_label, stats)
+
+    if multiple:
+        lines += ["## Results per annotator", ""]
+        for annotator, entry in by_annotator.items():
+            lines += [f"### {annotator}", ""]
+            for method, stats in entry["methods"].items():
+                iou = stats["iou"]
+                seconds = stats["seconds"]
+                time_text = (
+                    f"{seconds['mean']:.1f}s" if seconds.get("count") else "—"
+                )
+                lines.append(
+                    f"- **{_style(method)['label']}**: {iou.get('count', 0)} annotations, "
+                    f"IoU {iou.get('mean', 0):.3f}, time {time_text}"
+                )
+            lines.append("")
+
+        lines += ["## Comparison between annotators", ""]
+        lines.append("| Annotator | Method | Annotations | Mean IoU | Mean seconds |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for annotator, entry in by_annotator.items():
+            for method, stats in entry["methods"].items():
+                iou = stats["iou"]
+                seconds = stats["seconds"]
+                lines.append(
+                    f"| {annotator} | {_style(method)['label']} | {iou.get('count', 0)} | "
+                    f"{iou.get('mean', 0):.3f} | "
+                    + (f"{seconds['mean']:.1f}" if seconds.get("count") else "—")
+                    + " |"
+                )
+        lines.append("")
+
     pair = summary.get("paired")
     if pair:
-        lines += [
-            "## Paired comparison",
-            "",
-            f"Restricted to the {pair['count']} annotations both conditions covered.",
-            "",
-            f"- Mean IoU: SAM2 {pair['mean_iou_sam2']:.3f} vs polygon "
-            f"{pair['mean_iou_polygon']:.3f} (difference {pair['iou_difference']:+.3f})",
-            f"- SAM2 scored higher on {pair['wins_sam2']}, polygon on "
-            f"{pair['wins_polygon']}, {pair['ties']} ties",
-        ]
-        if pair.get("timed_count"):
-            lines += [
-                f"- Mean time: SAM2 {pair['mean_seconds_sam2']:.1f}s vs polygon "
-                f"{pair['mean_seconds_polygon']:.1f}s",
-                f"- Saved **{pair['mean_seconds_saved']:.1f}s per object** "
-                f"({pair['time_reduction_percent']:.0f}% less), "
-                f"{pair['speedup_factor']:.2f}x faster",
-            ]
-        lines.append("")
+        lines += _pair_lines(
+            pair, unit="annotation pairs" if multiple else "annotations"
+        )
+
+    for annotator, annotator_pair in (summary.get("paired_by_annotator") or {}).items():
+        lines += _pair_lines(
+            annotator_pair, heading=f"## Paired comparison — {annotator}"
+        )
     return "\n".join(lines)
+
+
+def _source_path(item: Source) -> Path:
+    return item[0] if isinstance(item, tuple) else item
+
+
+def _source_argument(value: str) -> Source:
+    """A source path, optionally prefixed with the annotator it belongs to.
+
+    `alice=~/exports/annotations-all.zip` labels every record from that archive with
+    `alice`, which is what keeps two students' runs from being read as one run that
+    contradicts itself. Bare paths keep the label the archive's manifest carries.
+    """
+    label, separator, path = value.partition("=")
+    if separator and label and path:
+        return Path(path).expanduser(), label
+    return Path(value).expanduser()
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Merge annotation results from directories, archives or CSVs and produce "
-            "charts plus a written summary."
+            "charts plus a written summary. Prefix a source with 'name=' to attribute "
+            "it to an annotator."
         )
     )
     parser.add_argument(
         "sources",
         nargs="*",
-        type=Path,
-        help="Evaluation directories, exported .zip archives or metrics .csv files. "
-        "Defaults to the live evaluation directories that have records.",
+        type=_source_argument,
+        help="Evaluation directories, exported .zip archives or metrics .csv files, "
+        "optionally as 'annotator=path'. Defaults to the live evaluation directories "
+        "that have records.",
     )
     parser.add_argument(
         "--out",
@@ -337,7 +528,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    sources = args.sources
+    sources: list[Source] = list(args.sources)
     if not sources:
         sources = [
             evaluation_dir(method)
@@ -348,7 +539,7 @@ def main() -> None:
         if not sources:
             raise SystemExit("No results found; annotate something or pass a source path.")
 
-    missing = [path for path in sources if not path.exists()]
+    missing = [path for path in map(_source_path, sources) if not path.exists()]
     if missing:
         raise SystemExit("Source not found: " + ", ".join(str(path) for path in missing))
 

@@ -163,6 +163,36 @@ def test_export_refuses_when_a_condition_has_no_results(tmp_path, monkeypatch) -
     assert "polygon" in response.json()["detail"]
 
 
+def test_export_without_a_method_exports_the_conditions_that_have_results(
+    tmp_path, monkeypatch
+) -> None:
+    # A run that only used one condition must still export; asking for every
+    # condition by default made the plain Export button fail until the other
+    # condition also had a record.
+    _env(tmp_path, monkeypatch)
+    _write_results(tmp_path, "sam2", [_record(1, 7, 0.8, 10.0)])
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 200
+    archive_path = tmp_path / "single.zip"
+    archive_path.write_bytes(response.content)
+    with ZipFile(archive_path) as archive:
+        # One condition: the archive itself, not a bundle wrapping one file.
+        assert "manifest.json" in archive.namelist()
+        manifest = json.loads(archive.read("manifest.json"))
+    assert manifest["method"] == "sam2"
+
+
+def test_export_with_nothing_annotated_says_why(tmp_path, monkeypatch) -> None:
+    _env(tmp_path, monkeypatch)
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 409
+    assert "No annotated records" in response.json()["detail"]
+
+
 def test_export_rejects_an_unknown_method(tmp_path, monkeypatch) -> None:
     _env(tmp_path, monkeypatch)
 
