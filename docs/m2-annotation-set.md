@@ -4,6 +4,8 @@
 
 Selection: greedy set cover over scene families (transport, large animals, pets and birds, sport equipment, food, kitchen and dining, indoor living, street and outdoor, tools), then over categories, capped so no family or object count dominates. Includes 2 single-object images for the clean cases, 6 portrait images, and 11 images with an object smaller than 1% of the frame for the failure discussion.
 
+Reproduce it with `python -m scripts.select_annotation_set --count 20 --out ../docs/m2-annotation-set.md` from `backend/`. Image 443844 replaces the script's 366178 by hand: it adds the skateboard category and a readable bench, at the cost of a second car frame.
+
 | # | image id | objects | content | smallest / largest object |
 | --- | --- | --- | --- | --- |
 | 1 | 17207 | 5 | car×2, bus, person, motorcycle | 0.5% / 54.4% |
