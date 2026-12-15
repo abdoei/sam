@@ -1,311 +1,51 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-  type PointerEvent,
-} from "react";
-import { compositeMaskPixels } from "./maskOverlay.mjs";
-import { visibleLayers } from "./canvasLayers.mts";
-import { ResultsPage, type ResultsResponse, type ResultRow } from "./ResultsPage";
-import { SavedMaskPreview } from "./SavedMaskPreview";
-import { zoomViewportFor } from "./targetZoom.mjs";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, FormEvent, PointerEvent } from "react";
 import "./App.css";
-
-type Tool = "positive" | "negative" | "box" | "polygon" | "freehand";
-
-type PointPrompt = {
-  x: number;
-  y: number;
-  label: 0 | 1;
-};
-
-type BoxPrompt = {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-};
-
-type ImageSize = {
-  width: number;
-  height: number;
-};
-
-type Viewport = ImageSize & { x: number; y: number };
-
-type HealthResponse = {
-  status: string;
-  model: {
-    ready: boolean;
-    installed: boolean;
-    checkpoint_configured: boolean;
-    config: string;
-    device: string;
-  };
-};
-
-type SegmentResponse = {
-  width: number;
-  height: number;
-  score: number;
-  mask_png_base64: string;
-};
-
-type CocoAnnotation = {
-  id: number;
-  category_id: number;
-  category_name: string;
-  area: number;
-  label?: string;
-  centroid?: { x: number; y: number } | null;
-  bbox?: [number, number, number, number] | null;
-};
-
-type CocoImage = {
-  id: number;
-  file_name: string;
-  width: number;
-  height: number;
-  annotations: CocoAnnotation[];
-};
-
-type SavedAnnotation = {
-  saved: boolean;
-  iou: number;
-  dice: number;
-  elapsed_seconds: number;
-  manifest_path: string;
-};
-
-type VideoFramePrompts = {
-  points: PointPrompt[];
-  box: BoxPrompt | null;
-};
-
-type TrackedObject = {
-  id: number;
-  name: string;
-  color: string;
-  /** COCO annotation this object is scored against, when seeded from ground truth. */
-  annId?: number;
-  /** IoU from the accepted SAM2 annotation for this object. */
-  samIou?: number;
-  /** IoU from the scored manual outline annotation for this object. */
-  outlineIou?: number;
-  /** Whether this object has an accepted SAM2 annotation. */
-  samDone?: boolean;
-  /** Whether this object has a scored manual outline annotation. */
-  outlineDone?: boolean;
-};
-
-type VideoTrackResponse = {
-  width: number;
-  height: number;
-  frame_count: number;
-  mask_png_base64: Record<string, Array<string | null>>;
-};
-
-const TRACK_OBJECT_COLORS = [
-  "#22c55e",
-  "#38bdf8",
-  "#f59e0b",
-  "#e879f9",
-  "#fb7185",
-  "#a3e635",
-  "#818cf8",
-  "#2dd4bf",
-];
-const INITIAL_TRACKED_OBJECT: TrackedObject = {
-  id: 1,
-  name: "Object 1",
-  color: TRACK_OBJECT_COLORS[0],
-};
-const VIDEO_FRAME_INTERVAL_SECONDS = 0.5;
-const MAX_VIDEO_DURATION_SECONDS = 15;
-const MAX_VIDEO_FILE_BYTES = 100 * 1024 * 1024;
-const MAX_VIDEO_FRAME_DIMENSION = 1280;
-
-/** Prompt markers keep these sizes in on-screen pixels, at any zoom level. */
-const POINT_SCREEN_RADIUS = 4;
-const POINT_OUTLINE_SCREEN_WIDTH = 1;
-const BOX_SCREEN_WIDTH = 2;
-
-/** Reference ground-truth mask, drawn differently from SAM2's own masks. */
-const REFERENCE_MASK_COLOR = "#22d3ee";
-
-/** How long the reference mask stays visible after its row is selected. */
-const REFERENCE_MASK_FLASH_MS = 2000;
-
-/** Click within this many image pixels of the first vertex to close a polygon. */
-const POLYGON_CLOSE_DISTANCE = 12;
-/** Minimum pointer travel, in image pixels, between freehand samples. */
-const FREEHAND_SAMPLE_DISTANCE = 2;
-/** Outline stroke keeps this width in on-screen pixels, like the prompt chrome. */
-const OUTLINE_SCREEN_WIDTH = 2;
-
-function objectsFromAnnotations(annotations: CocoAnnotation[]): TrackedObject[] {
-  return annotations.map((annotation, index) => ({
-    id: index + 1,
-    name: annotation.label ?? `${annotation.category_name} #${index + 1}`,
-    color: TRACK_OBJECT_COLORS[index % TRACK_OBJECT_COLORS.length],
-    annId: annotation.id,
-  }));
-}
-
-function monotonicNow(): number {
-  return performance.now();
-}
-
-const toolLabels: Record<Tool, string> = {
-  positive: "Add object point",
-  negative: "Add background point",
-  box: "Draw a box",
-  polygon: "Click vertices",
-  freehand: "Trace outline",
-};
-
-/** Tools that draw the manual outline condition instead of prompting SAM2. */
-const OUTLINE_TOOLS = new Set<Tool>(["polygon", "freehand"]);
-
-/** The two annotation approaches, each with only the tools it needs. */
-type AnnotationApproach = "sam2" | "outline";
-
-const TOOLS_BY_APPROACH: Record<AnnotationApproach, Tool[]> = {
-  sam2: ["positive", "negative", "box"],
-  outline: ["polygon", "freehand"],
-};
-
-const TOOL_ICONS: Record<Tool, string> = {
-  positive: "+",
-  negative: "−",
-  box: "□",
-  polygon: "⬡",
-  freehand: "✎",
-};
-
-function errorMessage(detail: unknown): string {
-  if (typeof detail === "string") return detail;
-  if (detail) return JSON.stringify(detail);
-  return "The request failed. Check that the backend is running and try again.";
-}
-
-async function extractVideoFrames(
-  file: File,
-  startTime: number,
-): Promise<{
-  frames: Blob[];
-  width: number;
-  height: number;
-  interval: number;
-  duration: number;
-  sourceDuration: number;
-}> {
-  if (file.size > MAX_VIDEO_FILE_BYTES) {
-    throw new Error("Video mode supports MP4 files up to 100 MiB.");
-  }
-  const url = URL.createObjectURL(file);
-  const video = document.createElement("video");
-  video.preload = "auto";
-  video.muted = true;
-  video.src = url;
-
-  try {
-    await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Could not read the selected MP4 video."));
-    });
-    if (!Number.isFinite(video.duration) || video.duration <= 0) {
-      throw new Error("The selected video has no readable duration.");
-    }
-    const scale = Math.min(
-      1,
-      MAX_VIDEO_FRAME_DIMENSION / video.videoWidth,
-      MAX_VIDEO_FRAME_DIMENSION / video.videoHeight,
-      Math.sqrt(921600 / (video.videoWidth * video.videoHeight)),
-    );
-    const width = Math.max(1, Math.round(video.videoWidth * scale));
-    const height = Math.max(1, Math.round(video.videoHeight * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Could not create a canvas to sample video frames.");
-    if (video.readyState < 2) {
-      await new Promise<void>((resolve, reject) => {
-        video.onloadeddata = () => resolve();
-        video.onerror = () => reject(new Error("Could not decode the selected video."));
-      });
-    }
-
-    const duration = Math.min(
-      MAX_VIDEO_DURATION_SECONDS,
-      video.duration - startTime,
-    );
-    const frameCount = Math.ceil(duration / VIDEO_FRAME_INTERVAL_SECONDS);
-    const frames: Blob[] = [];
-    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-      const frameTime = Math.min(
-        startTime + frameIndex * VIDEO_FRAME_INTERVAL_SECONDS,
-        Math.max(0, video.duration - 0.01),
-      );
-      if (Math.abs(video.currentTime - frameTime) > 0.001) {
-        await new Promise<void>((resolve, reject) => {
-          const cleanup = () => {
-            clearTimeout(timeout);
-            video.removeEventListener("seeked", onSeeked);
-            video.removeEventListener("error", onError);
-          };
-          const onSeeked = () => {
-            cleanup();
-            resolve();
-          };
-          const onError = () => {
-            cleanup();
-            reject(new Error(`Could not decode video frame ${frameIndex}.`));
-          };
-          const timeout = window.setTimeout(() => {
-            cleanup();
-            reject(new Error(`Timed out while decoding video frame ${frameIndex}.`));
-          }, 10000);
-          video.addEventListener("seeked", onSeeked, { once: true });
-          video.addEventListener("error", onError, { once: true });
-          video.currentTime = frameTime;
-        });
-      }
-      context.drawImage(video, 0, 0, width, height);
-      const frame = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error("Could not encode a sampled frame."))),
-          "image/jpeg",
-          0.82,
-        );
-      });
-      frames.push(frame);
-    }
-    return {
-      frames,
-      width,
-      height,
-      interval: VIDEO_FRAME_INTERVAL_SECONDS,
-      duration,
-      sourceDuration: video.duration,
-    };
-  } finally {
-    video.removeAttribute("src");
-    video.load();
-    URL.revokeObjectURL(url);
-  }
-}
+import { AboutPage } from "./components/AboutPage";
+import { TopBar } from "./components/TopBar";
+import { ResultsPage, type ResultRow, type ResultsResponse } from "./ResultsPage";
+import { SavedMaskPreview } from "./SavedMaskPreview";
+import { visibleLayers } from "./canvasLayers.mts";
+import {
+  INITIAL_TRACKED_OBJECT,
+  MAX_VIDEO_DURATION_SECONDS,
+  OUTLINE_TOOLS,
+  POLYGON_CLOSE_DISTANCE,
+  FREEHAND_SAMPLE_DISTANCE,
+  REFERENCE_MASK_FLASH_MS,
+  TOOLS_BY_APPROACH,
+  TOOL_ICONS,
+  TOOL_LABELS,
+  VIDEO_FRAME_INTERVAL_SECONDS,
+} from "./constants/annotation";
+import { useCanvasRenderer } from "./hooks/useCanvasRenderer";
+import { annotationApi } from "./services/annotationApi";
+import { extractVideoFrames } from "./services/videoFrameService";
+import { zoomViewportFor } from "./targetZoom.mjs";
+import type {
+  AnnotationApproach,
+  AppPage,
+  BoxPrompt,
+  CocoImage,
+  HealthResponse,
+  ImageSize,
+  MediaMode,
+  OutlineRing,
+  SavedAnnotation,
+  SegmentResponse,
+  Tool,
+  TrackedObject,
+  VideoFramePrompts,
+  Viewport,
+} from "./types/annotation";
+import { downloadBlob, downloadDataUrl, filenameFromContentDisposition } from "./utils/download";
+import { createEmptyPrompt, nextTrackedObject, objectsFromAnnotations } from "./utils/objects";
+import { monotonicNow } from "./utils/time";
 
 function App() {
   const [file, setFile] = useState<File | null>(null);
-  const [activePage, setActivePage] = useState<"annotate" | "results" | "about">(
-    "annotate",
-  );
-  const [mediaMode, setMediaMode] = useState<"image" | "video">("image");
+  const [activePage, setActivePage] = useState<AppPage>("annotate");
+  const [mediaMode, setMediaMode] = useState<MediaMode>("image");
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoFrames, setVideoFrames] = useState<Blob[]>([]);
@@ -351,9 +91,9 @@ function App() {
   const [annotationApproach, setAnnotationApproach] =
     useState<AnnotationApproach>("sam2");
   /** One ring per visible piece; parts already drawn persist while a new one is started. */
-  const [outlineParts, setOutlineParts] = useState<{ x: number; y: number }[][]>([]);
+  const [outlineParts, setOutlineParts] = useState<OutlineRing[]>([]);
   /** The ring currently being drawn, or null. */
-  const [outline, setOutline] = useState<{ x: number; y: number }[] | null>(null);
+  const [outline, setOutline] = useState<OutlineRing | null>(null);
   const drawingOutline = useRef(false);
   /** Result of the most recent polygon/freehand submission. */
   const [outlineResult, setOutlineResult] = useState<SavedAnnotation | null>(null);
@@ -395,15 +135,8 @@ function App() {
   const boxStart = useRef<{ x: number; y: number } | null>(null);
   const annotationStart = useRef<number | null>(null);
   const referenceFlashTimeout = useRef<number | null>(null);
-  const activeImagePrompts = imagePrompts[activeTrackedObjectId] ?? {
-    points: [],
-    box: null,
-  };
-  const activeVideoFramePrompts =
-    videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] ?? {
-      points: [],
-      box: null,
-    };
+  const activeImagePrompts = imagePrompts[activeTrackedObjectId] ?? createEmptyPrompt();
+  const activeVideoFramePrompts = videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] ?? createEmptyPrompt();
   const activeObjectPrompts =
     mediaMode === "video" ? activeVideoFramePrompts : activeImagePrompts;
   // Which condition's marks belong on the canvas, in the panel and on the rows.
@@ -428,6 +161,8 @@ function App() {
           : samDone;
     return { total, done, samDone, outlineDone };
   }, [annotationApproach, mediaMode, selectedCocoImageId, trackedObjects]);
+
+  const setCanvasError = useCallback((message: string) => setError(message), []);
 
   // Selecting a row frames that target, since ground-truth locations are never
   // drawn on the image; an object too large to gain from zooming shows the whole
@@ -474,25 +209,17 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/health")
-      .then(async (response) => {
-        if (!response.ok)
-          throw new Error(`Backend health check failed (${response.status})`);
-        return (await response.json()) as HealthResponse;
-      })
+    annotationApi
+      .getHealth()
       .then((result) => {
-        if (active) {
-          setHealth(result);
-          setHealthError(null);
-        }
+        if (!active) return;
+        setHealth(result);
+        setHealthError(null);
       })
       .catch((reason: unknown) => {
-        if (active) {
-          setHealth(null);
-          setHealthError(
-            reason instanceof Error ? reason.message : String(reason),
-          );
-        }
+        if (!active) return;
+        setHealth(null);
+        setHealthError(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
       active = false;
@@ -501,25 +228,17 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/coco/images")
-      .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(errorMessage(body.detail));
-        return body as { images: CocoImage[] };
-      })
+    annotationApi
+      .getCocoImages()
       .then((result) => {
-        if (active) {
-          setCocoImages(result.images);
-          setDatasetError(null);
-        }
+        if (!active) return;
+        setCocoImages(result.images);
+        setDatasetError(null);
       })
       .catch((reason: unknown) => {
-        if (active) {
-          setCocoImages([]);
-          setDatasetError(
-            reason instanceof Error ? reason.message : String(reason),
-          );
-        }
+        if (!active) return;
+        setCocoImages([]);
+        setDatasetError(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
       active = false;
@@ -581,21 +300,8 @@ function App() {
     let active = true;
     void Promise.all(
       missing.map(async (annotation) => {
-        try {
-          const response = await fetch(
-            `/api/coco/images/${selectedCocoImageId}/masks/${annotation.id}`,
-          );
-          if (!response.ok) return null;
-          const buffer = await response.arrayBuffer();
-          let binary = "";
-          const bytes = new Uint8Array(buffer);
-          for (let index = 0; index < bytes.length; index += 1) {
-            binary += String.fromCharCode(bytes[index]);
-          }
-          return [annotation.id, btoa(binary)] as const;
-        } catch {
-          return null;
-        }
+        const encoded = await annotationApi.getCocoMaskBase64(selectedCocoImageId, annotation.id).catch(() => null);
+        return encoded ? ([annotation.id, encoded] as const) : null;
       }),
     ).then((loaded) => {
       if (!active) return;
@@ -616,238 +322,28 @@ function App() {
     };
   }, [cocoImages, mediaMode, referenceMasks, selectedCocoImageId, showReferenceMask]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !imageSize) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-
-    let active = true;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    // When zoomed, the buffer covers only the viewport; drawing continues in image
-    // coordinates and this translation maps them onto the smaller buffer.
-    if (viewport) {
-      context.setTransform(1, 0, 0, 1, -viewport.x, -viewport.y);
-    }
-    // Prompts are sized in on-screen pixels so they stay small and crisp at any
-    // zoom: drawing them in image pixels made them balloon and pixelate when the
-    // view was magnified. The buffer may be smaller than the image, so convert.
-    const visibleWidth = viewport?.width ?? imageSize.width;
-    const visibleHeight = viewport?.height ?? imageSize.height;
-    const pixelScale = Math.min(visibleWidth / canvas.width, visibleHeight / canvas.height) || 1;
-    const pointRadius = POINT_SCREEN_RADIUS * pixelScale;
-    const pointOutline = Math.max(1, POINT_OUTLINE_SCREEN_WIDTH * pixelScale);
-    const drawBox = (selectedBox: BoxPrompt, color: string) => {
-      context.strokeStyle = color;
-      context.lineWidth = Math.max(1, BOX_SCREEN_WIDTH * pixelScale);
-      context.strokeRect(
-        selectedBox.x0,
-        selectedBox.y0,
-        selectedBox.x1 - selectedBox.x0,
-        selectedBox.y1 - selectedBox.y0,
-      );
-    };
-    const drawPoints = (promptPoints: PointPrompt[], positiveColor: string) => {
-      promptPoints.forEach((point, index) => {
-        // The selected point gets a ring so it can be picked out among many.
-        const selected = highlightedPoint === index;
-        if (selected) {
-          context.beginPath();
-          context.arc(point.x, point.y, pointRadius + pointOutline * 3, 0, Math.PI * 2);
-          context.strokeStyle = "#fbbf24";
-          context.lineWidth = pointOutline * 2;
-          context.stroke();
-        }
-        context.beginPath();
-        context.arc(point.x, point.y, pointRadius, 0, Math.PI * 2);
-        context.fillStyle = point.label === 1 ? positiveColor : "#ef4444";
-        context.fill();
-        context.lineWidth = pointOutline;
-        context.strokeStyle = "#ffffff";
-        context.stroke();
-      });
-    };
-    const drawPrompts = () => {
-      if (!active) return;
-      // One condition at a time on the canvas. Drawing the SAM2 points and the
-      // manual outline together left two sets of marks over the object, and the
-      // annotator could not tell which of them the next click belonged to.
-      if (layers.prompts) {
-        if (mediaMode === "video") {
-          trackedObjects.forEach((object) => {
-            const prompt = videoPrompts[object.id]?.[currentVideoFrame];
-            if (!prompt) return;
-            if (prompt.box) drawBox(prompt.box, object.color);
-            drawPoints(prompt.points, object.color);
-          });
-        } else {
-          trackedObjects.forEach((object) => {
-            const prompt = imagePrompts[object.id];
-            if (!prompt) return;
-            if (prompt.box) drawBox(prompt.box, object.color);
-            drawPoints(prompt.points, object.color);
-          });
-        }
-      }
-      if (layers.draftBox && draftBox) drawBox(draftBox, "#fbbf24");
-
-      // Finished parts and the ring in progress: every piece of the object stays
-      // visible so a second disconnected part adds to the first rather than
-      // replacing it.
-      const ringsToDraw = !layers.rings
-        ? []
-        : outline && outline.length
-          ? [...outlineParts, outline]
-          : outlineParts;
-      if (ringsToDraw.length) {
-        ringsToDraw.forEach((ring, ringIndex) => {
-          context.beginPath();
-          context.moveTo(ring[0].x, ring[0].y);
-          for (const point of ring.slice(1)) {
-            context.lineTo(point.x, point.y);
-          }
-          const isCurrent = ringIndex === ringsToDraw.length - 1 && !!outline?.length;
-          if (!isCurrent || tool === "freehand" || ring.length >= 3) {
-            context.closePath();
-            context.fillStyle = "rgba(34, 211, 238, 0.22)";
-            context.fill();
-          }
-          context.strokeStyle = "#22d3ee";
-          context.lineWidth = OUTLINE_SCREEN_WIDTH * pixelScale;
-          context.stroke();
-
-          // Vertex handles only while placing a polygon, and small enough not to
-          // hide the edge being drawn.
-          if (tool === "polygon" && isCurrent) {
-            ring.forEach((point, index) => {
-              context.beginPath();
-              context.arc(point.x, point.y, POINT_SCREEN_RADIUS * pixelScale, 0, Math.PI * 2);
-              context.fillStyle = index === 0 ? "#fbbf24" : "#22d3ee";
-              context.fill();
-            });
-          }
-        });
-      }
-    };
-
-    // The SAM2 masks are the prompting condition's result. Leaving them on screen
-    // while the outline is traced would hand the model's own answer to the baseline
-    // it is being compared against, so they belong to the prompting view only.
-    const masks = !layers.masks
-      ? []
-      : mediaMode === "video"
-        ? trackedObjects.flatMap((object) => {
-            const encoded = videoMasks[object.id]?.[currentVideoFrame];
-            return encoded ? [{ encoded, color: object.color }] : [];
-          })
-        : trackedObjects.flatMap((object) => {
-            const result = imageMasks[object.id];
-            return result
-              ? [{ encoded: result.mask_png_base64, color: object.color }]
-              : [];
-          });
-
-    // The reference mask draws beneath the predicted ones so a comparison is
-    // possible without the prediction hiding what it is scored against.
-    if (showReferenceMask && referenceMaskBase64) {
-      masks.unshift({ encoded: referenceMaskBase64, color: REFERENCE_MASK_COLOR });
-    }
-
-    void Promise.all(
-      masks.map(
-        ({ encoded, color }) =>
-          new Promise<{ image: HTMLImageElement; color: string }>(
-            (resolve, reject) => {
-              const image = new Image();
-              image.onload = () => resolve({ image, color });
-              image.onerror = reject;
-              image.src = `data:image/png;base64,${encoded}`;
-            },
-          ),
-      ),
-    )
-      .then((loadedMasks) => {
-        if (!active) return;
-        const composite = context.createImageData(
-          imageSize.width,
-          imageSize.height,
-        );
-        loadedMasks.forEach(({ image, color }) => {
-          const source = document.createElement("canvas");
-          source.width = imageSize.width;
-          source.height = imageSize.height;
-          const sourceContext = source.getContext("2d");
-          if (!sourceContext) return;
-          sourceContext.drawImage(image, 0, 0, imageSize.width, imageSize.height);
-          const pixels = sourceContext.getImageData(
-            0,
-            0,
-            imageSize.width,
-            imageSize.height,
-          );
-          compositeMaskPixels(composite.data, pixels.data, color);
-        });
-        if (viewport) {
-          // putImageData ignores the canvas transform, so copy the visible region
-          // out of the full-size composite into the zoomed buffer.
-          const buffer = document.createElement("canvas");
-          buffer.width = imageSize.width;
-          buffer.height = imageSize.height;
-          buffer.getContext("2d")?.putImageData(composite, 0, 0);
-          context.setTransform(1, 0, 0, 1, 0, 0);
-          context.clearRect(0, 0, canvas.width, canvas.height);
-          context.drawImage(
-            buffer,
-            viewport.x,
-            viewport.y,
-            viewport.width,
-            viewport.height,
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-          );
-          context.setTransform(1, 0, 0, 1, -viewport.x, -viewport.y);
-        } else {
-          context.putImageData(composite, 0, 0);
-        }
-        drawPrompts();
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setError(
-            reason instanceof Error
-              ? `Could not draw the returned mask: ${reason.message}`
-              : "Could not draw a returned mask.",
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    activeTarget,
-    annotationApproach,
-    layers,
-    currentVideoFrame,
-    draftBox,
-    imageMasks,
-    imagePrompts,
+  useCanvasRenderer({
+    canvasRef,
     imageSize,
-    mediaMode,
-    trackedObjects,
-    videoMasks,
-    videoPrompts,
     viewport,
-    referenceMaskBase64,
-    showReferenceMask,
+    mediaMode,
+    layers,
+    tool,
+    draftBox,
+    trackedObjects,
+    activeTrackedObjectId,
+    imagePrompts,
+    imageMasks,
+    videoPrompts,
+    videoMasks,
+    currentVideoFrame,
     outline,
     outlineParts,
-    tool,
     highlightedPoint,
-  ]);
+    referenceMaskBase64,
+    showReferenceMask,
+    onError: setCanvasError,
+  });
 
   function imageCoordinates(event: { clientX: number; clientY: number }) {
     const canvas = canvasRef.current;
@@ -1011,15 +507,7 @@ function App() {
     setViewport(null);
     setShowReferenceMask(false);
     try {
-      const response = await fetch(`/api/coco/images/${imageId}`);
-      if (!response.ok) {
-        const body = await response.json();
-        throw new Error(errorMessage(body.detail));
-      }
-      const blob = await response.blob();
-      const nextFile = new File([blob], record.file_name, {
-        type: blob.type || "image/jpeg",
-      });
+      const nextFile = await annotationApi.getCocoImageFile(imageId, record.file_name);
       setFile(nextFile);
       setSelectedCocoImageId(imageId);
       const seededObjects = objectsFromAnnotations(record.annotations);
@@ -1080,11 +568,7 @@ function App() {
   // it refetches whenever an annotation is accepted or the page is opened.
   useEffect(() => {
     let active = true;
-    fetch("/api/results")
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Results unavailable (${response.status})`);
-        return (await response.json()) as ResultsResponse;
-      })
+    annotationApi.getResults()
       .then((body) => {
         if (active) setResults(body);
       })
@@ -1150,27 +634,17 @@ function App() {
     setIsExporting(true);
     setExportError(null);
     try {
-      const response = await fetch("/api/export");
-      if (!response.ok) {
-        const body = (await response.json()) as { detail?: unknown };
-        throw new Error(errorMessage(body.detail));
-      }
-      const blob = await response.blob();
-      const disposition = response.headers.get("content-disposition") ?? "";
-      const match = /filename="([^"]+)"/.exec(disposition);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = match?.[1] ?? "annotations.zip";
-      link.click();
-      URL.revokeObjectURL(link.href);
+      const { blob, response } = await annotationApi.exportResults();
+      downloadBlob(
+        blob,
+        filenameFromContentDisposition(response.headers.get("content-disposition"), "annotations.zip"),
+      );
     } catch (reason: unknown) {
       // The reason goes next to the button that was pressed. The annotate view's
       // banner is hidden while the results page is open, so routing it there made a
       // refused export look like a click that did nothing.
       setExportError(
-        reason instanceof Error
-          ? `Export failed: ${reason.message}`
-          : "Export failed.",
+        reason instanceof Error ? `Export failed: ${reason.message}` : "Export failed.",
       );
       // A refusal usually means the page is showing records the backend no longer
       // has; refetch so the summary and the button agree with what is on disk.
@@ -1372,21 +846,13 @@ function App() {
     setIsSavingOutline(true);
     setError(null);
     try {
-      const response = await fetch("/api/annotations/polygon", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          image_id: selectedCocoImageId,
-          annotation_id: activeTarget.annId,
-          elapsed_seconds: elapsedSeconds,
-          parts: rings.map((ring) => ring.map((point) => [point.x, point.y])),
-          mode: tool === "freehand" ? "freehand" : "polygon",
-        }),
+      const body = await annotationApi.savePolygonAnnotation({
+        image_id: selectedCocoImageId,
+        annotation_id: activeTarget.annId,
+        elapsed_seconds: elapsedSeconds,
+        parts: rings.map((ring) => ring.map((point) => [point.x, point.y])),
+        mode: tool === "freehand" ? "freehand" : "polygon",
       });
-      const body = (await response.json()) as SavedAnnotation | { detail?: unknown };
-      if (!response.ok) {
-        throw new Error(errorMessage("detail" in body ? body.detail : null));
-      }
       if (!("iou" in body) || !("dice" in body)) {
         throw new Error("The backend response did not contain evaluation metrics.");
       }
@@ -1469,14 +935,9 @@ function App() {
       setError("Video tracking supports at most 20 objects.");
       return;
     }
-    const id = Math.max(0, ...trackedObjects.map((object) => object.id)) + 1;
-    const object: TrackedObject = {
-      id,
-      name: `Object ${id}`,
-      color: TRACK_OBJECT_COLORS[(id - 1) % TRACK_OBJECT_COLORS.length],
-    };
+    const object = nextTrackedObject(trackedObjects);
     setTrackedObjects((current) => [...current, object]);
-    setActiveTrackedObjectId(id);
+    setActiveTrackedObjectId(object.id);
     setMask(null);
     setError(null);
   }
@@ -1707,16 +1168,7 @@ function App() {
                 : null,
             }),
           );
-          const response = await fetch("/api/segment", {
-            method: "POST",
-            body: form,
-          });
-          const body = (await response.json()) as
-            | SegmentResponse
-            | { detail?: unknown };
-          if (!response.ok) {
-            throw new Error(errorMessage("detail" in body ? body.detail : null));
-          }
+          const body = await annotationApi.segment(form);
           if (!("mask_png_base64" in body)) {
             throw new Error("The backend response did not contain a mask.");
           }
@@ -1768,16 +1220,7 @@ function App() {
     });
     form.append("keyframes", JSON.stringify(keyframes));
     try {
-      const response = await fetch("/api/video/track", {
-        method: "POST",
-        body: form,
-      });
-      const body = (await response.json()) as
-        | VideoTrackResponse
-        | { detail?: unknown };
-      if (!response.ok) {
-        throw new Error(errorMessage("detail" in body ? body.detail : null));
-      }
+      const body = await annotationApi.trackVideo(form);
       if (
         !("mask_png_base64" in body) ||
         Object.keys(body.mask_png_base64).length !== promptedObjectIds.size ||
@@ -1803,26 +1246,21 @@ function App() {
   function downloadVideoMasks() {
     Object.entries(videoMasks).forEach(([objectId, objectMasks]) => {
       const objectName =
-        trackedObjects.find((object) => object.id === Number(objectId))?.name ??
-        `Object-${objectId}`;
+        trackedObjects.find((object) => object.id === Number(objectId))?.name ?? `Object-${objectId}`;
       objectMasks.forEach((encodedMask, frameIndex) => {
         if (!encodedMask) return;
-        const link = document.createElement("a");
-        link.href = `data:image/png;base64,${encodedMask}`;
-        link.download = `${videoFile?.name.replace(/\.mp4$/i, "") ?? "video"}-${objectName.replace(/\s+/g, "-").toLowerCase()}-mask-${frameIndex.toString().padStart(5, "0")}.png`;
-        link.click();
+        downloadDataUrl(
+          `data:image/png;base64,${encodedMask}`,
+          `${videoFile?.name.replace(/\.mp4$/i, "") ?? "video"}-${objectName.replace(/\s+/g, "-").toLowerCase()}-mask-${frameIndex.toString().padStart(5, "0")}.png`,
+        );
       });
     });
   }
 
   function downloadMask() {
     if (!mask) return;
-    const link = document.createElement("a");
-    link.href = `data:image/png;base64,${mask.mask_png_base64}`;
-    const name =
-      annotationId.trim() || file?.name.replace(/\.[^.]+$/, "") || "mask";
-    link.download = `${name}-sam2-mask.png`;
-    link.click();
+    const name = annotationId.trim() || file?.name.replace(/\.[^.]+$/, "") || "mask";
+    downloadDataUrl(`data:image/png;base64,${mask.mask_png_base64}`, `${name}-sam2-mask.png`);
   }
 
   async function acceptAnnotation() {
@@ -1840,37 +1278,20 @@ function App() {
       setIsSavingAnnotation(true);
       setError(null);
       try {
-        const response = await fetch("/api/annotations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            image_id: selectedCocoImageId,
-            annotation_id: targetAnnotationId,
-            elapsed_seconds: elapsedSeconds,
-            // Total model time across every generation trial for this object, so the
-            // stored cost reflects the trials needed to reach an acceptable mask.
-            inference_seconds: totalInferenceMs / 1000,
-            inference_runs: inferenceRuns,
-            mask_png_base64: mask?.mask_png_base64,
-            prompt: {
-              points: prompts.points,
-              box: prompts.box
-                ? [
-                    prompts.box.x0,
-                    prompts.box.y0,
-                    prompts.box.x1,
-                    prompts.box.y1,
-                  ]
-                : null,
-            },
-          }),
+        const body = await annotationApi.saveAnnotation({
+          image_id: selectedCocoImageId,
+          annotation_id: targetAnnotationId,
+          elapsed_seconds: elapsedSeconds,
+          // Total model time across every generation trial for this object, so the
+          // stored cost reflects the trials needed to reach an acceptable mask.
+          inference_seconds: totalInferenceMs / 1000,
+          inference_runs: inferenceRuns,
+          mask_png_base64: mask?.mask_png_base64,
+          prompt: {
+            points: prompts.points,
+            box: prompts.box ? [prompts.box.x0, prompts.box.y0, prompts.box.x1, prompts.box.y1] : null,
+          },
         });
-        const body = (await response.json()) as
-          | SavedAnnotation
-          | { detail?: unknown };
-        if (!response.ok) {
-          throw new Error(errorMessage("detail" in body ? body.detail : null));
-        }
         if (!("iou" in body) || !("dice" in body)) {
           throw new Error(
             "The backend response did not contain evaluation metrics.",
@@ -1900,110 +1321,29 @@ function App() {
 
   const canRun = Boolean(
     file &&
-      Object.values(imagePrompts).some(
-        (prompt) => prompt.points.length || prompt.box,
-      ) &&
+      Object.values(imagePrompts).some((prompt) => prompt.points.length || prompt.box) &&
       !isRunning,
   );
-  const modelStatus = healthError
-    ? "API unavailable"
-    : health?.model.ready
-      ? "Model ready"
-      : health
-        ? "Checkpoint needed"
-        : "Checking API";
 
   return (
     <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="#" aria-label="SAM2 Annotator home">
-          <span className="brand-mark">S</span>
-          <span>
-            SAM2 <strong>Annotator</strong>
-          </span>
-        </a>
-        <nav className="topbar-nav" aria-label="Main navigation">
-          {(["annotate", "results", "about"] as const).map((page) => (
-            <button
-              aria-current={activePage === page ? "page" : undefined}
-              className={`nav-button ${activePage === page ? "selected" : ""}`}
-              key={page}
-              onClick={() => {
-                if (page !== "annotate") {
-                  videoRef.current?.pause();
-                  setIsVideoPlaying(false);
-                }
-                setActivePage(page);
-                if (page === "results") {
-                  setResultsVersion((current) => current + 1);
-                }
-              }}
-              type="button"
-            >
-              {page === "annotate"
-                ? "Annotate"
-                : page === "results"
-                  ? "Results"
-                  : "About"}
-            </button>
-          ))}
-        </nav>
-        <div
-          className={`service-status ${health?.model.ready ? "is-ready" : ""}`}
-        >
-          <span className="status-dot" />
-          {modelStatus}
-        </div>
-      </header>
+      <TopBar
+        activePage={activePage}
+        health={health}
+        healthError={healthError}
+        onNavigate={(page) => {
+          if (page !== "annotate") {
+            videoRef.current?.pause();
+            setIsVideoPlaying(false);
+          }
+          setActivePage(page);
+          if (page === "results") {
+            setResultsVersion((current) => current + 1);
+          }
+        }}
+      />
 
-      <section className="about-page" hidden={activePage !== "about"}>
-          <div className="about-heading">
-            <p className="eyebrow">ABOUT THIS PROJECT</p>
-            <h1>Interactive segmentation, made local.</h1>
-            <p className="subtitle">
-              A two-person Digital Image Processing project exploring
-              prompt-guided object annotation with SAM 2.1.
-            </p>
-          </div>
-
-          <section className="card about-project">
-            <p className="eyebrow">THE PROJECT</p>
-            <h2>SAM2 Annotator</h2>
-            <p>
-              This application lets an annotator add multiple objects to a COCO
-              image or video, give each object its own positive or negative
-              points and rectangles, and inspect separate color-coded masks.
-              Video mode propagates each prompted object through the sampled
-              clip. A COCO reference mask stays hidden during prompting and is
-              used only to calculate IoU and Dice after image annotation
-              acceptance.
-            </p>
-            <div className="about-facts">
-              <span><strong>Model</strong>SAM 2.1 Hiera-Tiny</span>
-              <span><strong>Dataset</strong>COCO 2017 val2017 subset</span>
-              <span><strong>Stack</strong>FastAPI · React · TypeScript</span>
-            </div>
-          </section>
-
-          <section className="about-team" aria-labelledby="team-heading">
-            <p className="eyebrow">THE TEAM</p>
-            <h2 id="team-heading">Project contributors</h2>
-            <div className="student-grid">
-              <article className="card student-card">
-                <span className="student-badge">A</span>
-                <p className="eyebrow">STUDENT A · 2301498</p>
-                <h3>Abdelhafeez Aref Abdelhafeez Almaz</h3>
-                <p>COCO data preparation and manual-baseline work.</p>
-              </article>
-              <article className="card student-card">
-                <span className="student-badge">B</span>
-                <p className="eyebrow">STUDENT B · 2501925</p>
-                <h3>Abdelrahman Eid Ashour Mohamed</h3>
-                <p>SAM 2 integration, annotation tool, and evaluation workflow.</p>
-              </article>
-            </div>
-          </section>
-      </section>
+      {activePage === "about" && <AboutPage />}
 
       {activePage === "results" && (
         <>
@@ -2142,7 +1482,7 @@ function App() {
                   <span className={`tool-icon ${nextTool}`} aria-hidden="true">
                     {TOOL_ICONS[nextTool]}
                   </span>
-                  {toolLabels[nextTool]}
+                  {TOOL_LABELS[nextTool]}
                 </button>
               ))}
             </div>
