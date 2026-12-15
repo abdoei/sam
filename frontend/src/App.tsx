@@ -2600,56 +2600,111 @@ function App() {
                 </div>
                 {outlineResult && (
                   <p className="evaluation-metrics">
-                    Polygon condition · IoU{" "}
+                    Manual condition · IoU{" "}
                     <strong>{outlineResult.iou.toFixed(3)}</strong> · Dice{" "}
                     <strong>{outlineResult.dice.toFixed(3)}</strong>
                     <span>Saved to the polygon evaluation manifest.</span>
                   </p>
                 )}
-              </div>
-            ) : (
-              <div className="sam2-action-block">
-                <button
-                  className="primary-button generate-mask-button"
-                  disabled={
-                    mediaMode === "video"
-                      ? !videoFrames.length ||
-                        !Object.values(videoPrompts).some((objectPrompts) =>
-                          Object.values(objectPrompts).some(
-                            (prompt) => prompt.points.length || prompt.box,
-                          ),
-                        ) ||
-                        isRunning ||
-                        isPreparingVideo
-                      : !canRun
-                  }
-                  onClick={runSegmentation}
-                  type="button"
-                >
-                  {isRunning ? (
-                    <>
-                      <span className="spinner" />
-                      {mediaMode === "video" ? "Tracking video…" : "Running SAM2…"}
-                    </>
-                  ) : mediaMode === "video" ? (
-                    Object.keys(videoMasks).length
-                      ? "Re-track video"
-                      : "Track objects through video"
-                  ) : (
-                    "Generate mask"
-                  )}
-                </button>
-                {mediaMode === "image" && mask && annotationSeconds === null && (
-                  <button
-                    className="secondary-button"
-                    disabled={isSavingAnnotation}
-                    onClick={() => void acceptAnnotation()}
-                    type="button"
-                  >
-                    {isSavingAnnotation ? "Saving…" : "Accept annotation"}
-                  </button>
+                {annotationSeconds !== null && (
+                  <p className="runtime-note">
+                    Total annotation time: {annotationSeconds.toFixed(2)}s
+                  </p>
                 )}
               </div>
+            ) : (
+              <>
+                <div className="sam2-action-block">
+                  <button
+                    className="primary-button generate-mask-button"
+                    disabled={
+                      mediaMode === "video"
+                        ? !videoFrames.length ||
+                          !Object.values(videoPrompts).some((objectPrompts) =>
+                            Object.values(objectPrompts).some(
+                              (prompt) => prompt.points.length || prompt.box,
+                            ),
+                          ) ||
+                          isRunning ||
+                          isPreparingVideo
+                        : !canRun
+                    }
+                    onClick={runSegmentation}
+                    type="button"
+                  >
+                    {isRunning ? (
+                      <>
+                        <span className="spinner" />
+                        {mediaMode === "video" ? "Tracking video…" : "Running SAM2…"}
+                      </>
+                    ) : mediaMode === "video" ? (
+                      Object.keys(videoMasks).length
+                        ? "Re-track video"
+                        : "Track objects through video"
+                    ) : (
+                      "Generate mask"
+                    )}
+                  </button>
+                  {mediaMode === "image" && mask && annotationSeconds === null && (
+                    <button
+                      className="secondary-button"
+                      disabled={isSavingAnnotation}
+                      onClick={() => void acceptAnnotation()}
+                      type="button"
+                    >
+                      {isSavingAnnotation ? "Saving…" : "Accept annotation"}
+                    </button>
+                  )}
+                  {mediaMode === "image" && mask && (
+                    <button
+                      className="secondary-button"
+                      onClick={downloadMask}
+                      type="button"
+                    >
+                      Download PNG
+                    </button>
+                  )}
+                  {mediaMode === "video" && Object.keys(videoMasks).length > 0 && (
+                    <button
+                      className="secondary-button"
+                      onClick={downloadVideoMasks}
+                      type="button"
+                    >
+                      Download mask frames
+                    </button>
+                  )}
+                </div>
+                {mediaMode === "image" && mask && (
+                  <p className="runtime-note">
+                    SAM2 confidence score <strong>{mask.score.toFixed(3)}</strong>
+                  </p>
+                )}
+                {mediaMode === "image" && savedAnnotation && (
+                  <p className="evaluation-metrics">
+                    SAM2 condition · IoU{" "}
+                    <strong>{savedAnnotation.iou.toFixed(3)}</strong> · Dice{" "}
+                    <strong>{savedAnnotation.dice.toFixed(3)}</strong>
+                    <span>Saved to the local evaluation manifest.</span>
+                  </p>
+                )}
+                {mediaMode === "image" && savedAnnotation && annotationSeconds !== null && (
+                  <p className="runtime-note">
+                    Total annotation time: {annotationSeconds.toFixed(2)}s
+                  </p>
+                )}
+                {mediaMode === "image" && inferenceMs !== null && (
+                  <p className="runtime-note">
+                    Inference: <strong>{(totalInferenceMs / 1000).toFixed(2)}s total</strong>
+                    {inferenceRuns > 1 && (
+                      <>
+                        {" "}
+                        across {inferenceRuns} generation trials (last{" "}
+                        {(inferenceMs / 1000).toFixed(2)}s)
+                      </>
+                    )}
+                  </p>
+                )}
+              </>
             )}
             <p className="helper-text">
               {mediaMode === "video"
@@ -2953,138 +3008,7 @@ function App() {
             )}
           </section>
 
-          <section className="card result-card">
-            <div className="card-heading">
-              <div>
-                <p className="eyebrow">RESULT</p>
-                <h2>
-                  {mediaMode === "image" && annotationApproach === "outline"
-                    ? "Current outline"
-                    : "Current mask"}
-                </h2>
-              </div>
-              {(mask || Object.keys(videoMasks).length > 0) && (
-                <span className="result-tag">
-                  {annotationApproach === "outline" ? "MANUAL" : "SAM2"}
-                </span>
-              )}
-            </div>
-            {mediaMode === "video" && Object.keys(videoMasks).length ? (
-              <div className="result-summary">
-                <p>
-                  Tracked{" "}
-                  <strong>{Object.keys(videoMasks).length} objects</strong>
-                  {" · "}
-                  <strong>
-                    {Math.max(
-                      0,
-                      ...Object.values(videoMasks).map((masks) =>
-                        masks.filter(Boolean).length,
-                      ),
-                    )}{" "}
-                    frames each
-                  </strong>
-                </p>
-                <button
-                  className="secondary-button"
-                  onClick={downloadVideoMasks}
-                  type="button"
-                >
-                  Download mask frames
-                </button>
-              </div>
-            ) : mediaMode === "image" && annotationApproach === "outline" ? (
-              <>
-                <div className="result-summary">
-                  <p>
-                    {outlineResult
-                      ? "Manual outline scored against ground truth."
-                      : "Draw and score an outline to record manual annotation."}
-                  </p>
-                </div>
-                {outlineResult && (
-                  <p className="evaluation-metrics">
-                    Ground-truth comparison · IoU{" "}
-                    <strong>{outlineResult.iou.toFixed(3)}</strong>
-                    {" · "}Dice{" "}
-                    <strong>{outlineResult.dice.toFixed(3)}</strong>
-                    <span>Saved to the polygon evaluation manifest.</span>
-                  </p>
-                )}
-                {annotationSeconds !== null && (
-                  <p className="runtime-note">
-                    Total annotation time: {annotationSeconds.toFixed(2)}s
-                  </p>
-                )}
-              </>
-            ) : mediaMode === "image" && mask ? (
-              <>
-                <div className="result-summary">
-                  <p>
-                    SAM2 confidence score{" "}
-                    <strong>{mask.score.toFixed(3)}</strong>
-                  </p>
-                  <button
-                    className="secondary-button"
-                    onClick={downloadMask}
-                    type="button"
-                  >
-                    Download PNG
-                  </button>
-                </div>
-                {annotationSeconds !== null && (
-                  <p className="runtime-note">
-                    Total annotation time: {annotationSeconds.toFixed(2)}s (from
-                    first prompt to acceptance)
-                  </p>
-                )}
-                {savedAnnotation && (
-                  <p className="evaluation-metrics">
-                    Ground-truth comparison · IoU{" "}
-                    <strong>{savedAnnotation.iou.toFixed(3)}</strong>
-                    {" · "}Dice{" "}
-                    <strong>{savedAnnotation.dice.toFixed(3)}</strong>
-                    <span>Saved to the local evaluation manifest.</span>
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="empty-result">
-                {annotationApproach === "outline"
-                  ? "Your outline score will appear here."
-                  : "Your generated mask will appear over the image."}
-              </p>
-            )}
-            {inferenceMs !== null && (
-              <p className="runtime-note">
-                Inference: <strong>{(totalInferenceMs / 1000).toFixed(2)}s total</strong>
-                {inferenceRuns > 1 && (
-                  <>
-                    {" "}
-                    across {inferenceRuns} generation trials (last{" "}
-                    {(inferenceMs / 1000).toFixed(2)}s, mean{" "}
-                    {(totalInferenceMs / 1000 / inferenceRuns).toFixed(2)}s)
-                  </>
-                )}
-                {inferenceRuns === 1 && (
-                  <> ({inferenceRuns} generation trial)</>
-                )}{" "}
-                — not total annotation time
-              </p>
-            )}
-          </section>
 
-          <section className="protocol-note">
-            <span className="note-icon" aria-hidden="true">
-              i
-            </span>
-            <p>
-              <strong>Evaluation plan</strong>
-              Compare per-instance mask IoU with COCO ground truth and measure
-              total annotation time separately from inference latency. The timer
-              starts at the first prompt and stops when you accept the mask.
-            </p>
-          </section>
         </aside>
       </div>
 
