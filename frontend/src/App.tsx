@@ -2527,8 +2527,16 @@ function App() {
           <section className="card prompt-card">
             <div className="card-heading">
               <div>
-                <p className="eyebrow">PROMPTS</p>
-                <h2>Guide the mask</h2>
+                <p className="eyebrow">
+                  {mediaMode === "image" && annotationApproach === "outline"
+                    ? "MANUAL OUTLINE"
+                    : "PROMPTS"}
+                </p>
+                <h2>
+                  {mediaMode === "image" && annotationApproach === "outline"
+                    ? "Draw the outline"
+                    : "Guide the mask"}
+                </h2>
               </div>
               <span className="count-badge">
                 {layers.outline
@@ -2600,36 +2608,48 @@ function App() {
                 )}
               </div>
             ) : (
-              <button
-                className="primary-button generate-mask-button"
-                disabled={
-                  mediaMode === "video"
-                    ? !videoFrames.length ||
-                      !Object.values(videoPrompts).some((objectPrompts) =>
-                        Object.values(objectPrompts).some(
-                          (prompt) => prompt.points.length || prompt.box,
-                        ),
-                      ) ||
-                      isRunning ||
-                      isPreparingVideo
-                    : !canRun
-                }
-                onClick={runSegmentation}
-                type="button"
-              >
-                {isRunning ? (
-                  <>
-                    <span className="spinner" />
-                    {mediaMode === "video" ? "Tracking video…" : "Running SAM2…"}
-                  </>
-                ) : mediaMode === "video" ? (
-                  Object.keys(videoMasks).length
-                    ? "Re-track video"
-                    : "Track objects through video"
-                ) : (
-                  "Generate mask"
+              <div className="sam2-action-block">
+                <button
+                  className="primary-button generate-mask-button"
+                  disabled={
+                    mediaMode === "video"
+                      ? !videoFrames.length ||
+                        !Object.values(videoPrompts).some((objectPrompts) =>
+                          Object.values(objectPrompts).some(
+                            (prompt) => prompt.points.length || prompt.box,
+                          ),
+                        ) ||
+                        isRunning ||
+                        isPreparingVideo
+                      : !canRun
+                  }
+                  onClick={runSegmentation}
+                  type="button"
+                >
+                  {isRunning ? (
+                    <>
+                      <span className="spinner" />
+                      {mediaMode === "video" ? "Tracking video…" : "Running SAM2…"}
+                    </>
+                  ) : mediaMode === "video" ? (
+                    Object.keys(videoMasks).length
+                      ? "Re-track video"
+                      : "Track objects through video"
+                  ) : (
+                    "Generate mask"
+                  )}
+                </button>
+                {mediaMode === "image" && mask && annotationSeconds === null && (
+                  <button
+                    className="secondary-button"
+                    disabled={isSavingAnnotation}
+                    onClick={() => void acceptAnnotation()}
+                    type="button"
+                  >
+                    {isSavingAnnotation ? "Saving…" : "Accept annotation"}
+                  </button>
                 )}
-              </button>
+              </div>
             )}
             <p className="helper-text">
               {mediaMode === "video"
@@ -2937,10 +2957,16 @@ function App() {
             <div className="card-heading">
               <div>
                 <p className="eyebrow">RESULT</p>
-                <h2>Current mask</h2>
+                <h2>
+                  {mediaMode === "image" && annotationApproach === "outline"
+                    ? "Current outline"
+                    : "Current mask"}
+                </h2>
               </div>
               {(mask || Object.keys(videoMasks).length > 0) && (
-                <span className="result-tag">SAM2</span>
+                <span className="result-tag">
+                  {annotationApproach === "outline" ? "MANUAL" : "SAM2"}
+                </span>
               )}
             </div>
             {mediaMode === "video" && Object.keys(videoMasks).length ? (
@@ -2967,6 +2993,30 @@ function App() {
                   Download mask frames
                 </button>
               </div>
+            ) : mediaMode === "image" && annotationApproach === "outline" ? (
+              <>
+                <div className="result-summary">
+                  <p>
+                    {outlineResult
+                      ? "Manual outline scored against ground truth."
+                      : "Draw and score an outline to record manual annotation."}
+                  </p>
+                </div>
+                {outlineResult && (
+                  <p className="evaluation-metrics">
+                    Ground-truth comparison · IoU{" "}
+                    <strong>{outlineResult.iou.toFixed(3)}</strong>
+                    {" · "}Dice{" "}
+                    <strong>{outlineResult.dice.toFixed(3)}</strong>
+                    <span>Saved to the polygon evaluation manifest.</span>
+                  </p>
+                )}
+                {annotationSeconds !== null && (
+                  <p className="runtime-note">
+                    Total annotation time: {annotationSeconds.toFixed(2)}s
+                  </p>
+                )}
+              </>
             ) : mediaMode === "image" && mask ? (
               <>
                 <div className="result-summary">
@@ -2974,16 +3024,6 @@ function App() {
                     SAM2 confidence score{" "}
                     <strong>{mask.score.toFixed(3)}</strong>
                   </p>
-                  {annotationSeconds === null && (
-                    <button
-                      className="secondary-button"
-                      disabled={isSavingAnnotation}
-                      onClick={() => void acceptAnnotation()}
-                      type="button"
-                    >
-                      {isSavingAnnotation ? "Saving…" : "Accept annotation"}
-                    </button>
-                  )}
                   <button
                     className="secondary-button"
                     onClick={downloadMask}
@@ -3010,7 +3050,9 @@ function App() {
               </>
             ) : (
               <p className="empty-result">
-                Your generated mask will appear over the image.
+                {annotationApproach === "outline"
+                  ? "Your outline score will appear here."
+                  : "Your generated mask will appear over the image."}
               </p>
             )}
             {inferenceMs !== null && (
