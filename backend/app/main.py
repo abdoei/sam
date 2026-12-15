@@ -88,8 +88,19 @@ class SavePolygonPayload(BaseModel):
 
 
 @app.get("/api/health")
+@app.get("/health")
 def health() -> dict[str, object]:
     return {"status": "ok", "model": model_status()}
+
+
+@app.get("/v1/models")
+def list_models() -> dict[str, object]:
+    models = (
+        [{"id": "sam2", "object": "model", "created": 0, "owned_by": "local"}]
+        if model_status()["ready"]
+        else []
+    )
+    return {"object": "list", "data": models}
 
 
 @app.get("/api/coco/images")

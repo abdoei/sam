@@ -22,11 +22,44 @@ def image_bytes() -> bytes:
 def test_health_reports_model_configuration(monkeypatch) -> None:
     monkeypatch.delenv("SAM2_CHECKPOINT", raising=False)
 
-    response = client.get("/api/health")
+    response = client.get("/health")
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
     assert response.json()["model"]["checkpoint_configured"] is False
+
+    api_response = client.get("/api/health")
+    assert api_response.status_code == 200
+    assert api_response.json() == response.json()
+
+
+def test_list_models_includes_sam2_when_ready(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.main.model_status",
+        lambda: {"ready": True},
+    )
+
+    response = client.get("/v1/models")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "object": "list",
+        "data": [
+            {"id": "sam2", "object": "model", "created": 0, "owned_by": "local"}
+        ],
+    }
+
+
+def test_list_models_is_empty_when_sam2_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.main.model_status",
+        lambda: {"ready": False},
+    )
+
+    response = client.get("/v1/models")
+
+    assert response.status_code == 200
+    assert response.json() == {"object": "list", "data": []}
 
 
 def test_segment_requires_a_prompt() -> None:
