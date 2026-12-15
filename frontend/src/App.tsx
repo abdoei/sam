@@ -148,6 +148,9 @@ function App() {
     () => trackedObjects.find((object) => object.id === activeTrackedObjectId),
     [trackedObjects, activeTrackedObjectId],
   );
+  const selectedCocoImageIndex = cocoImages.findIndex(
+    (image) => image.id === selectedCocoImageId,
+  );
   const annotationProgress = useMemo(() => {
     if (mediaMode !== "image" || selectedCocoImageId === null) return null;
     const total = trackedObjects.length;
@@ -539,6 +542,12 @@ function App() {
     } finally {
       setIsLoadingCocoImage(false);
     }
+  }
+
+  function navigateCocoSample(offset: -1 | 1) {
+    if (isLoadingCocoImage) return;
+    const image = cocoImages[selectedCocoImageIndex + offset];
+    if (image) void loadCocoImage(image.id);
   }
 
   function jumpToImageId(event: FormEvent) {
@@ -1379,197 +1388,247 @@ function App() {
       <div className="workspace">
         <section className="canvas-panel" aria-label="Image annotation canvas">
           <div className="canvas-toolbar">
-            <div className="mode-group" role="group" aria-label="Annotation mode">
-              <button
-                aria-pressed={mediaMode === "image"}
-                className={`mode-button ${mediaMode === "image" ? "selected" : ""}`}
-                onClick={() => {
-                  videoRef.current?.pause();
-                  setIsVideoPlaying(false);
-                  setMediaMode("image");
-                }}
-                type="button"
-              >
-                Image
-              </button>
-              <button
-                aria-pressed={mediaMode === "video"}
-                className={`mode-button ${mediaMode === "video" ? "selected" : ""}`}
-                onClick={() => {
-                  setMediaMode("video");
-                  setAnnotationApproach("sam2");
-                  setTool("positive");
-                  setOutline(null);
-                  setOutlineParts([]);
-                  setOutlineResult(null);
-                }}
-                type="button"
-              >
-                Video
-              </button>
-            </div>
-            {mediaMode === "image" && viewport && (
-              <button
-                className="small-action-button"
-                onClick={() => setViewport(null)}
-                type="button"
-              >
-                Fit image
-              </button>
-            )}
-            {mediaMode === "image" && selectedCocoImageId !== null && (
-              <button
-                aria-pressed={showReferenceMask}
-                className={`small-action-button ${showReferenceMask ? "selected" : ""}`}
-                onClick={() => {
-                  // An explicit toggle cancels a pending flash so its result is what
-                  // the annotator asked for, not what the flash timer had queued.
-                  if (referenceFlashTimeout.current !== null) {
-                    window.clearTimeout(referenceFlashTimeout.current);
-                    referenceFlashTimeout.current = null;
-                  }
-                  setShowReferenceMask((current) => !current);
-                }}
-                title="Show the COCO ground-truth mask for this object"
-                type="button"
-              >
-                {showReferenceMask ? "Hide reference mask" : "Show reference mask"}
-              </button>
-            )}
-            {mediaMode === "image" && (
-              <div className="tool-group" role="group" aria-label="Annotation approach">
-                {(["sam2", "outline"] as const).map((approach) => (
+            <section className="toolbar-section toolbar-mode-section">
+              <span className="toolbar-section-label">Mode &amp; approach</span>
+              <div className="toolbar-section-controls">
+                <div className="mode-group" role="group" aria-label="Annotation mode">
                   <button
-                    aria-pressed={annotationApproach === approach}
-                    className={`mode-button ${annotationApproach === approach ? "selected" : ""}`}
-                    key={approach}
+                    aria-pressed={mediaMode === "image"}
+                    className={`mode-button ${mediaMode === "image" ? "selected" : ""}`}
                     onClick={() => {
-                      setAnnotationApproach(approach);
-                      // Each approach keeps its own tools; leaving the outline state
-                      // behind would score rings drawn for the other condition.
-                      setOutline(null);
-                      setOutlineParts([]);
-                      setOutlineResult(null);
-                      setTool(approach === "sam2" ? "positive" : "polygon");
+                      videoRef.current?.pause();
+                      setIsVideoPlaying(false);
+                      setMediaMode("image");
                     }}
                     type="button"
                   >
-                    {approach === "sam2" ? "SAM2 prompts" : "Manual outline"}
+                    Image
                   </button>
-                ))}
-              </div>
-            )}
-            <div
-              className="tool-group"
-              role="group"
-              aria-label={
-                annotationApproach === "sam2" ? "Prompt tool" : "Outline tool"
-              }
-            >
-              {TOOLS_BY_APPROACH[annotationApproach].map((nextTool) => (
-                <button
-                  className={`tool-button ${tool === nextTool ? "selected" : ""}`}
-                  key={nextTool}
-                  onClick={() => {
-                    setTool(nextTool);
-                    setOutline(null);
-                    setOutlineParts([]);
-                    setOutlineResult(null);
-                  }}
-                  type="button"
-                  aria-pressed={tool === nextTool}
-                >
-                  <span className={`tool-icon ${nextTool}`} aria-hidden="true">
-                    {TOOL_ICONS[nextTool]}
-                  </span>
-                  {TOOL_LABELS[nextTool]}
-                </button>
-              ))}
-            </div>
-            {mediaMode === "image" ? (
-              <>
-                <label className="coco-sample-select">
-                  <span>COCO sample</span>
-                  <select
-                    aria-label="Choose a COCO validation image"
-                    disabled={!cocoImages.length || isLoadingCocoImage}
-                    onChange={(event) => {
-                      if (event.currentTarget.value)
-                        void loadCocoImage(Number(event.currentTarget.value));
+                  <button
+                    aria-pressed={mediaMode === "video"}
+                    className={`mode-button ${mediaMode === "video" ? "selected" : ""}`}
+                    onClick={() => {
+                      setMediaMode("video");
+                      setAnnotationApproach("sam2");
+                      setTool("positive");
+                      setOutline(null);
+                      setOutlineParts([]);
+                      setOutlineResult(null);
                     }}
-                    value={selectedCocoImageId ?? ""}
+                    type="button"
                   >
-                    <option value="">
-                      {cocoImages.length ? "Select image…" : "Dataset unavailable"}
-                    </option>
-                    {cocoImages.map((image) => (
-                      <option key={image.id} value={image.id}>
-                        {image.id} · {image.file_name}
-                      </option>
+                    Video
+                  </button>
+                </div>
+                {mediaMode === "image" && (
+                  <div className="tool-group" role="group" aria-label="Annotation approach">
+                    {(["sam2", "outline"] as const).map((approach) => (
+                      <button
+                        aria-pressed={annotationApproach === approach}
+                        className={`mode-button ${annotationApproach === approach ? "selected" : ""}`}
+                        key={approach}
+                        onClick={() => {
+                          setAnnotationApproach(approach);
+                          // Each approach keeps its own tools; leaving the outline state
+                          // behind would score rings drawn for the other condition.
+                          setOutline(null);
+                          setOutlineParts([]);
+                          setOutlineResult(null);
+                          setTool(approach === "sam2" ? "positive" : "polygon");
+                        }}
+                        type="button"
+                      >
+                        {approach === "sam2" ? "SAM2 prompts" : "Manual outline"}
+                      </button>
                     ))}
-                  </select>
-                </label>
-                <form className="coco-jump" onSubmit={jumpToImageId}>
-                  <label className="coco-jump-label" htmlFor="coco-jump-id">
-                    Jump to id
-                  </label>
-                  <div className="coco-jump-row">
-                    <input
-                      disabled={!cocoImages.length || isLoadingCocoImage}
-                      id="coco-jump-id"
-                      inputMode="numeric"
-                      onChange={(event) => setJumpImageId(event.currentTarget.value)}
-                      placeholder="e.g. 33114"
-                      type="text"
-                      value={jumpImageId}
-                    />
-                    <button
-                      className="coco-jump-button"
-                      disabled={!cocoImages.length || isLoadingCocoImage || !jumpImageId.trim()}
-                      type="submit"
-                    >
-                      Go
-                    </button>
                   </div>
-                </form>
-              </>
-            ) : (
-              <label className="video-upload-button">
-                {isPreparingVideo ? "Preparing…" : videoFile?.name ?? "Choose MP4"}
-                <input
-                  accept="video/mp4,.mp4"
-                  disabled={isPreparingVideo || isRunning}
-                  onChange={(event) => void handleVideoChange(event)}
-                  type="file"
-                />
-              </label>
-            )}
-            <button
-              className="text-button"
-              onClick={clearActiveCondition}
-              type="button"
-              title={
-                layers.outline
-                  ? "Discard the outline drawn for this object"
-                  : "Discard the prompts and mask for this object"
-              }
-              disabled={
-                layers.outline
-                  ? !outline &&
-                    outlineParts.length === 0 &&
-                    !outlineResult
-                  : mediaMode === "video"
-                    ? !videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] &&
-                      !Object.keys(videoMasks).length
-                    : !imagePrompts[activeTrackedObjectId] &&
-                      !imageMasks[activeTrackedObjectId] &&
-                      !mask
-              }
-            >
-              {layers.outline
-                ? "Clear outline"
-                : "Clear prompts"}
-            </button>
+                )}
+              </div>
+            </section>
+
+            <section className="toolbar-section toolbar-tools-section">
+              <span className="toolbar-section-label">Annotation tools</span>
+              <div className="toolbar-section-controls">
+                <div
+                  className="tool-group"
+                  role="group"
+                  aria-label={
+                    annotationApproach === "sam2" ? "Prompt tool" : "Outline tool"
+                  }
+                >
+                  {TOOLS_BY_APPROACH[annotationApproach].map((nextTool) => (
+                    <button
+                      className={`tool-button ${tool === nextTool ? "selected" : ""}`}
+                      key={nextTool}
+                      onClick={() => {
+                        setTool(nextTool);
+                        setOutline(null);
+                        setOutlineParts([]);
+                        setOutlineResult(null);
+                      }}
+                      type="button"
+                      aria-pressed={tool === nextTool}
+                    >
+                      <span className={`tool-icon ${nextTool}`} aria-hidden="true">
+                        {TOOL_ICONS[nextTool]}
+                      </span>
+                      {TOOL_LABELS[nextTool]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            <section className="toolbar-section toolbar-sample-section">
+              <span className="toolbar-section-label">
+                {mediaMode === "image" ? "Sample navigation" : "Video source"}
+              </span>
+              <div className="toolbar-section-controls toolbar-sample-fields">
+                {mediaMode === "image" ? (
+                  <>
+                    <div className="coco-sample-navigation">
+                      <button
+                        aria-label="Previous COCO sample"
+                        className="coco-sample-nav-button"
+                        disabled={selectedCocoImageIndex <= 0 || isLoadingCocoImage}
+                        onClick={() => navigateCocoSample(-1)}
+                        type="button"
+                      >
+                        Previous
+                      </button>
+                      <label className="coco-sample-select">
+                        <span>COCO sample</span>
+                        <select
+                          aria-label="Choose a COCO validation image"
+                          disabled={!cocoImages.length || isLoadingCocoImage}
+                          onChange={(event) => {
+                            if (event.currentTarget.value)
+                              void loadCocoImage(Number(event.currentTarget.value));
+                          }}
+                          value={selectedCocoImageId ?? ""}
+                        >
+                          <option value="">
+                            {cocoImages.length ? "Select image…" : "Dataset unavailable"}
+                          </option>
+                          {cocoImages.map((image) => (
+                            <option key={image.id} value={image.id}>
+                              {image.id} · {image.file_name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        aria-label="Next COCO sample"
+                        className="coco-sample-nav-button"
+                        disabled={
+                          selectedCocoImageIndex < 0 ||
+                          selectedCocoImageIndex >= cocoImages.length - 1 ||
+                          isLoadingCocoImage
+                        }
+                        onClick={() => navigateCocoSample(1)}
+                        type="button"
+                      >
+                        Next
+                      </button>
+                    </div>
+                    <form className="coco-jump" onSubmit={jumpToImageId}>
+                      <label className="coco-jump-label" htmlFor="coco-jump-id">
+                        Jump to id
+                      </label>
+                      <div className="coco-jump-row">
+                        <input
+                          disabled={!cocoImages.length || isLoadingCocoImage}
+                          id="coco-jump-id"
+                          inputMode="numeric"
+                          onChange={(event) => setJumpImageId(event.currentTarget.value)}
+                          placeholder="e.g. 33114"
+                          type="text"
+                          value={jumpImageId}
+                        />
+                        <button
+                          className="coco-jump-button"
+                          disabled={
+                            !cocoImages.length ||
+                            isLoadingCocoImage ||
+                            !jumpImageId.trim()
+                          }
+                          type="submit"
+                        >
+                          Go
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                ) : (
+                  <label className="video-upload-button">
+                    {isPreparingVideo ? "Preparing…" : videoFile?.name ?? "Choose MP4"}
+                    <input
+                      accept="video/mp4,.mp4"
+                      disabled={isPreparingVideo || isRunning}
+                      onChange={(event) => void handleVideoChange(event)}
+                      type="file"
+                    />
+                  </label>
+                )}
+              </div>
+            </section>
+
+            <section className="toolbar-section toolbar-actions-section">
+              <span className="toolbar-section-label">Canvas actions</span>
+              <div className="toolbar-section-controls">
+                {mediaMode === "image" && viewport && (
+                  <button
+                    className="small-action-button"
+                    onClick={() => setViewport(null)}
+                    type="button"
+                  >
+                    Fit image
+                  </button>
+                )}
+                {mediaMode === "image" && selectedCocoImageId !== null && (
+                  <button
+                    aria-pressed={showReferenceMask}
+                    className={`small-action-button ${showReferenceMask ? "selected" : ""}`}
+                    onClick={() => {
+                      // Cancel the pending flash so the explicit toggle takes effect.
+                      if (referenceFlashTimeout.current !== null) {
+                        window.clearTimeout(referenceFlashTimeout.current);
+                        referenceFlashTimeout.current = null;
+                      }
+                      setShowReferenceMask((current) => !current);
+                    }}
+                    title="Show the COCO ground-truth mask for this object"
+                    type="button"
+                  >
+                    {showReferenceMask ? "Hide reference mask" : "Show reference mask"}
+                  </button>
+                )}
+                <button
+                  className="text-button"
+                  onClick={clearActiveCondition}
+                  type="button"
+                  title={
+                    layers.outline
+                      ? "Discard the outline drawn for this object"
+                      : "Discard the prompts and mask for this object"
+                  }
+                  disabled={
+                    layers.outline
+                      ? !outline &&
+                        outlineParts.length === 0 &&
+                        !outlineResult
+                      : mediaMode === "video"
+                        ? !videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] &&
+                          !Object.keys(videoMasks).length
+                        : !imagePrompts[activeTrackedObjectId] &&
+                          !imageMasks[activeTrackedObjectId] &&
+                          !mask
+                  }
+                >
+                  {layers.outline ? "Clear outline" : "Clear prompts"}
+                </button>
+              </div>
+            </section>
           </div>
 
           <div

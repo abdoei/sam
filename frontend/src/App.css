@@ -250,13 +250,63 @@ h1 {
 
 .canvas-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: stretch;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 8px;
-  min-height: 58px;
   padding: 9px 13px;
   border-bottom: 1px solid var(--border);
+}
+
+.toolbar-section {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #29343f;
+  border-radius: 8px;
+  background: #171e26;
+}
+
+.toolbar-section-label {
+  color: #788596;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.toolbar-section-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.toolbar-mode-section {
+  flex: 1 1 270px;
+}
+
+.toolbar-tools-section {
+  flex: 1 1 240px;
+}
+
+.toolbar-sample-section {
+  flex: 2 1 440px;
+}
+
+.toolbar-actions-section {
+  flex: 1 1 250px;
+}
+
+.toolbar-sample-fields {
+  align-items: flex-end;
+}
+
+.toolbar-sample-fields .coco-jump {
+  flex: 0 0 auto;
 }
 
 .mode-group {
@@ -292,6 +342,35 @@ h1 {
   gap: 4px;
   color: #99a4b4;
   font-size: 9px;
+}
+
+.coco-sample-navigation {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.coco-sample-navigation .coco-sample-select {
+  flex: 0 1 230px;
+}
+
+.coco-sample-nav-button {
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid #35414d;
+  border-radius: 6px;
+  background: #1c242d;
+  color: #cbd5e1;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.coco-sample-nav-button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .coco-sample-select select,
@@ -1286,6 +1365,10 @@ h2 {
   .canvas-toolbar {
     flex-wrap: wrap;
     padding: 8px;
+  }
+
+  .toolbar-section {
+    flex-basis: 100%;
   }
 
   .video-controls {

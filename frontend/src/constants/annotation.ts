@@ -41,8 +41,8 @@ export const FREEHAND_SAMPLE_DISTANCE = 2;
 export const OUTLINE_SCREEN_WIDTH = 2;
 
 export const TOOL_LABELS: Record<Tool, string> = {
-  positive: "Add object point",
-  negative: "Add background point",
+  positive: "Object point",
+  negative: "Background point",
   box: "Draw a box",
   polygon: "Click vertices",
   freehand: "Trace outline",
