@@ -59,6 +59,7 @@ export function useCanvasRenderer({
   tool,
   draftBox,
   trackedObjects,
+  activeTrackedObjectId,
   imagePrompts,
   imageMasks,
   videoPrompts,
@@ -125,19 +126,25 @@ export function useCanvasRenderer({
       if (!active) return;
       if (layers.prompts) {
         if (mediaMode === "video") {
-          trackedObjects.forEach((object) => {
+          // Only show prompts for the selected object to avoid mixing prompts
+          // from different objects on the canvas.
+          const object = trackedObjects.find((entry) => entry.id === activeTrackedObjectId);
+          if (object) {
             const prompt = videoPrompts[object.id]?.[currentVideoFrame];
-            if (!prompt) return;
-            if (prompt.box) drawBox(prompt.box, object.color);
-            drawPoints(prompt.points, object.color);
-          });
+            if (prompt) {
+              if (prompt.box) drawBox(prompt.box, object.color);
+              drawPoints(prompt.points, object.color);
+            }
+          }
         } else {
-          trackedObjects.forEach((object) => {
+          const object = trackedObjects.find((entry) => entry.id === activeTrackedObjectId);
+          if (object) {
             const prompt = imagePrompts[object.id];
-            if (!prompt) return;
-            if (prompt.box) drawBox(prompt.box, object.color);
-            drawPoints(prompt.points, object.color);
-          });
+            if (prompt) {
+              if (prompt.box) drawBox(prompt.box, object.color);
+              drawPoints(prompt.points, object.color);
+            }
+          }
         }
       }
       if (layers.draftBox && draftBox) drawBox(draftBox, "#fbbf24");
@@ -175,15 +182,18 @@ export function useCanvasRenderer({
 
     const masks = !layers.masks
       ? []
-      : mediaMode === "video"
-        ? trackedObjects.flatMap((object) => {
+      : (() => {
+          // Only show the generated mask for the selected object to avoid mixing
+          // masks from different objects on the canvas.
+          const object = trackedObjects.find((entry) => entry.id === activeTrackedObjectId);
+          if (!object) return [];
+          if (mediaMode === "video") {
             const encoded = videoMasks[object.id]?.[currentVideoFrame];
             return encoded ? [{ encoded, color: object.color }] : [];
-          })
-        : trackedObjects.flatMap((object) => {
-            const result = imageMasks[object.id];
-            return result ? [{ encoded: result.mask_png_base64, color: object.color }] : [];
-          });
+          }
+          const result = imageMasks[object.id];
+          return result ? [{ encoded: result.mask_png_base64, color: object.color }] : [];
+        })();
 
     if (showReferenceMask && referenceMaskBase64) {
       masks.unshift({ encoded: referenceMaskBase64, color: REFERENCE_MASK_COLOR });
@@ -251,6 +261,7 @@ export function useCanvasRenderer({
       active = false;
     };
   }, [
+    activeTrackedObjectId,
     canvasRef,
     currentVideoFrame,
     draftBox,
