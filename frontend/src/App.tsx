@@ -91,8 +91,14 @@ type TrackedObject = {
   color: string;
   /** COCO annotation this object is scored against, when seeded from ground truth. */
   annId?: number;
-  /** IoU recorded after this object's mask was accepted; absent until then. */
-  iou?: number;
+  /** IoU from the accepted SAM2 annotation for this object. */
+  samIou?: number;
+  /** IoU from the scored manual outline annotation for this object. */
+  outlineIou?: number;
+  /** Whether this object has an accepted SAM2 annotation. */
+  samDone?: boolean;
+  /** Whether this object has a scored manual outline annotation. */
+  outlineDone?: boolean;
 };
 
 type VideoTrackResponse = {
@@ -409,6 +415,19 @@ function App() {
     () => trackedObjects.find((object) => object.id === activeTrackedObjectId),
     [trackedObjects, activeTrackedObjectId],
   );
+  const annotationProgress = useMemo(() => {
+    if (mediaMode !== "image" || selectedCocoImageId === null) return null;
+    const total = trackedObjects.length;
+    const samDone = trackedObjects.filter((object) => object.samDone).length;
+    const outlineDone = trackedObjects.filter((object) => object.outlineDone).length;
+    const done =
+      annotationApproach === "sam2"
+        ? samDone
+        : annotationApproach === "outline"
+          ? outlineDone
+          : samDone;
+    return { total, done, samDone, outlineDone };
+  }, [annotationApproach, mediaMode, selectedCocoImageId, trackedObjects]);
 
   // Selecting a row frames that target, since ground-truth locations are never
   // drawn on the image; an object too large to gain from zooming shows the whole
@@ -1080,6 +1099,53 @@ function App() {
     };
   }, [resultsVersion]);
 
+  // Restore completion state from saved results so previously annotated objects
+  // are marked done when an image is opened (prevents repeating work).
+  useEffect(() => {
+    if (mediaMode !== "image" || selectedCocoImageId === null) return;
+    const samDone = new Set<number>();
+    const outlineDone = new Set<number>();
+    const samIou = new Map<number, number>();
+    const outlineIou = new Map<number, number>();
+    for (const entry of results?.methods ?? []) {
+      for (const row of entry.results) {
+        if (row.image_id !== selectedCocoImageId) continue;
+        if (entry.method === "sam2") {
+          samDone.add(row.ann_id);
+          samIou.set(row.ann_id, row.iou);
+        }
+        if (entry.method === "polygon") {
+          outlineDone.add(row.ann_id);
+          outlineIou.set(row.ann_id, row.iou);
+        }
+      }
+    }
+    setTrackedObjects((current) =>
+      current.map((object) => {
+        if (object.annId === undefined) return object;
+        const nextSamDone = samDone.has(object.annId);
+        const nextOutlineDone = outlineDone.has(object.annId);
+        const nextSamIou = samIou.get(object.annId);
+        const nextOutlineIou = outlineIou.get(object.annId);
+        if (
+          object.samDone === nextSamDone &&
+          object.outlineDone === nextOutlineDone &&
+          object.samIou === nextSamIou &&
+          object.outlineIou === nextOutlineIou
+        ) {
+          return object;
+        }
+        return {
+          ...object,
+          samDone: nextSamDone,
+          outlineDone: nextOutlineDone,
+          samIou: nextSamIou,
+          outlineIou: nextOutlineIou,
+        };
+      }),
+    );
+  }, [mediaMode, results, selectedCocoImageId]);
+
   async function downloadResults() {
     setIsExporting(true);
     setExportError(null);
@@ -1329,7 +1395,9 @@ function App() {
       setAnnotationSeconds(elapsedSeconds);
       setTrackedObjects((current) =>
         current.map((object) =>
-          object.id === activeTrackedObjectId ? { ...object, iou: body.iou } : object,
+          object.id === activeTrackedObjectId
+            ? { ...object, outlineIou: body.iou, outlineDone: true }
+            : object,
         ),
       );
       annotationStart.current = null;
@@ -1562,7 +1630,7 @@ function App() {
     // result that no longer exists.
     setTrackedObjects((current) =>
       current.map((object) =>
-        object.id === activeTrackedObjectId ? { ...object, iou: undefined } : object,
+        object.id === activeTrackedObjectId ? { ...object, samIou: undefined, samDone: false } : object,
       ),
     );
   }
@@ -1589,9 +1657,14 @@ function App() {
       return next;
     });
     setTrackedObjects((current) =>
-      current.map((object) =>
-        object.id === objectId ? { ...object, iou: undefined } : object,
-      ),
+      current.map((object) => {
+        if (object.id !== objectId) return object;
+        // Clear only the active condition's completion marker.
+        if (annotationApproach === "outline") {
+          return { ...object, outlineIou: undefined, outlineDone: false };
+        }
+        return { ...object, samIou: undefined, samDone: false };
+      }),
     );
     if (objectId !== activeTrackedObjectId) return;
     setMask(null);
@@ -1809,7 +1882,7 @@ function App() {
         setTrackedObjects((current) =>
           current.map((object) =>
             object.id === activeTrackedObjectId
-              ? { ...object, iou: body.iou }
+              ? { ...object, samIou: body.iou, samDone: true }
               : object,
           ),
         );
@@ -2602,6 +2675,30 @@ function App() {
                     + Add object
                   </button>
               </div>
+              {annotationProgress && (
+                <div className="annotation-progress" aria-label="Annotation completion status">
+                  <div className="annotation-progress-row">
+                    <span className="annotation-progress-label">SAM2</span>
+                    <span className={`annotation-progress-value ${annotationProgress.samDone === annotationProgress.total ? "is-complete" : ""}`}>
+                      {annotationProgress.samDone}/{annotationProgress.total}
+                      {annotationProgress.samDone === annotationProgress.total ? " done" : ""}
+                    </span>
+                  </div>
+                  <div className="annotation-progress-row">
+                    <span className="annotation-progress-label">Manual</span>
+                    <span className={`annotation-progress-value ${annotationProgress.outlineDone === annotationProgress.total ? "is-complete" : ""}`}>
+                      {annotationProgress.outlineDone}/{annotationProgress.total}
+                      {annotationProgress.outlineDone === annotationProgress.total ? " done" : ""}
+                    </span>
+                  </div>
+                  {annotationProgress.samDone === annotationProgress.total &&
+                    annotationProgress.outlineDone === annotationProgress.total && (
+                      <p className="annotation-progress-complete" role="status">
+                        All objects annotated (SAM2 + manual).
+                      </p>
+                    )}
+                </div>
+              )}
               <div className="tracking-object-list">
                 {trackedObjects.map((object) => {
                   const objectPrompts = imagePrompts[object.id];
@@ -2645,26 +2742,20 @@ function App() {
                       >
                         <i style={{ backgroundColor: object.color }} />
                         {object.name}
-                        <span>
-                          {mediaMode === "image" &&
-                          annotationApproach === "outline" ? (
-                            object.id !== activeTrackedObjectId
-                              ? "—"
-                              : outlineResult
-                                ? `IoU ${outlineResult.iou.toFixed(3)}`
-                                : outlineParts.length
-                                  ? `${outlineParts.length} part${
-                                      outlineParts.length === 1 ? "" : "s"
-                                    }`
-                                  : (outline?.length ?? 0) >= 3
-                                    ? "open outline"
-                                    : "no outline"
-                          ) : object.iou !== undefined ? (
-                            `IoU ${object.iou.toFixed(3)}`
-                          ) : mediaMode === "video" ? (
+                        <span className="object-status">
+                          {mediaMode === "video" ? (
                             `${objectPromptCount} frames`
                           ) : (
-                            `${objectPromptCount} prompts`
+                            <>
+                              <span className={`status-pill ${object.samDone ? "done" : ""}`} title="SAM2 annotation IoU">
+                                SAM2 {object.samDone ? "✓" : "·"}
+                                {object.samIou !== undefined ? ` ${object.samIou.toFixed(3)}` : ""}
+                              </span>
+                              <span className={`status-pill ${object.outlineDone ? "done" : ""}`} title="Manual outline annotation IoU">
+                                Manual {object.outlineDone ? "✓" : "·"}
+                                {object.outlineIou !== undefined ? ` ${object.outlineIou.toFixed(3)}` : ""}
+                              </span>
+                            </>
                           )}
                         </span>
                       </button>

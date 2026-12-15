@@ -649,6 +649,84 @@ h1 {
   white-space: nowrap;
 }
 
+.tracking-object-button .object-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 220px;
+  white-space: normal;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid #33404d;
+  border-radius: 999px;
+  background: #141a20;
+  color: #8d99a9;
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.status-pill.done {
+  border-color: #2e6b58;
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+}
+
+.status-pill.iou {
+  border-color: #3b4652;
+  background: #1a2028;
+  color: #cbd5e1;
+}
+
+.annotation-progress {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 10px;
+  border: 1px solid #232b34;
+  border-radius: 8px;
+  background: #141a20;
+}
+
+.annotation-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+}
+
+.annotation-progress-label {
+  color: #9aa6b7;
+  font-weight: 600;
+}
+
+.annotation-progress-value {
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.annotation-progress-value.is-complete {
+  color: #86efac;
+  font-weight: 700;
+}
+
+.annotation-progress-complete {
+  margin: 4px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid #24303a;
+  color: #86efac;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .remove-object-button {
   width: 28px;
   height: 28px;
