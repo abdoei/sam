@@ -18,6 +18,7 @@ import { useResultsManager } from "./hooks/useResultsManager";
 import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { usePromptEditing } from "./hooks/usePromptEditing";
 import { useReferenceMasks } from "./hooks/useReferenceMasks";
+import { useImageSegmentation } from "./hooks/useImageSegmentation";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
 import { annotationApi } from "./services/annotationApi";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -34,7 +35,6 @@ import type {
   VideoFramePrompts,
   Viewport,
 } from "./types/annotation";
-import { boxToPayload } from "./types/api";
 import { createEmptyPrompt, nextTrackedObject, objectsFromAnnotations } from "./utils/objects";
 import { monotonicNow } from "./utils/time";
 
@@ -72,7 +72,6 @@ function App() {
   const [savedAnnotation, setSavedAnnotation] =
     useState<SavedAnnotation | null>(null);
   const [isLoadingCocoImage, setIsLoadingCocoImage] = useState(false);
-  const [isSavingAnnotation, setIsSavingAnnotation] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   /** Index of the prompt point highlighted in the list; the last one added by default. */
   const [highlightedPoint, setHighlightedPoint] = useState<number | null>(null);
@@ -725,112 +724,46 @@ function App() {
     if (annotationApproach === "outline") clearOutline();
   }
 
+  const { isSavingAnnotation, runSegmentation: runImageSegmentation, acceptAnnotation, canRun } = useImageSegmentation({
+    file,
+    imagePrompts,
+    activeTrackedObjectId,
+    activeTarget,
+    selectedCocoImageId,
+    annotationId,
+    mask,
+    totalInferenceMs,
+    inferenceRuns,
+    annotationStart,
+    onError: setError,
+    onSetImageMasks: setImageMasks,
+    onSetMask: setMask,
+    onSetInferenceMs: setInferenceMs,
+    onAddInferenceRun: (ms) => {
+      setTotalInferenceMs((current) => current + ms);
+      setInferenceRuns((current) => current + 1);
+    },
+    onSetAnnotationSeconds: setAnnotationSeconds,
+    onSetSavedAnnotation: setSavedAnnotation,
+    onMarkSamDone: (objectId, iou) => {
+      setTrackedObjects((current) =>
+        current.map((object) =>
+          object.id === objectId ? { ...object, samIou: iou, samDone: true } : object,
+        ),
+      );
+    },
+    onRefreshResults: refreshResults,
+    isRunning,
+    onSetIsRunning: setIsRunning,
+  });
+
   async function runSegmentation() {
     if (mediaMode === "video") {
       await runVideoTracking();
       return;
     }
-    if (!file) return;
-    const promptedObjects = Object.entries(imagePrompts).filter(
-      ([, prompt]) => prompt.points.length > 0 || prompt.box !== null,
-    );
-    if (!promptedObjects.length) return;
-    setIsRunning(true);
-    setError(null);
-    setImageMasks({});
-    setMask(null);
-    const started = monotonicNow();
-    try {
-      const results = await Promise.all(
-        promptedObjects.map(async ([objectId, prompt]) => {
-          const form = new FormData();
-          form.append("image", file);
-          form.append(
-            "prompt",
-            JSON.stringify({
-              points: prompt.points,
-              box: boxToPayload(prompt.box),
-            }),
-          );
-          const body = await annotationApi.segment(form);
-          return [Number(objectId), body] as const;
-        }),
-      );
-      const masksByObject = Object.fromEntries(results) as Record<
-        number,
-        SegmentResponse
-      >;
-      setImageMasks(masksByObject);
-      setMask(masksByObject[activeTrackedObjectId] ?? null);
-      const elapsed = monotonicNow() - started;
-      setInferenceMs(elapsed);
-      // Accumulate: finding a good mask takes several trials, and the reported cost
-      // must be the total model time spent, not just the last run.
-      setTotalInferenceMs((current) => current + elapsed);
-      setInferenceRuns((current) => current + 1);
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setIsRunning(false);
-    }
+    await runImageSegmentation();
   }
-
-  async function acceptAnnotation() {
-    if (annotationStart.current === null) return;
-    const elapsedSeconds = (monotonicNow() - annotationStart.current) / 1000;
-    const activeObject = trackedObjects.find(
-      (object) => object.id === activeTrackedObjectId,
-    );
-    const targetAnnotationId = activeObject?.annId ?? Number(annotationId);
-    if (selectedCocoImageId !== null && targetAnnotationId) {
-      const prompts = imagePrompts[activeTrackedObjectId] ?? {
-        points: [],
-        box: null,
-      };
-      setIsSavingAnnotation(true);
-      setError(null);
-      try {
-        const body = await annotationApi.saveAnnotation({
-          image_id: selectedCocoImageId,
-          annotation_id: targetAnnotationId,
-          elapsed_seconds: elapsedSeconds,
-          // Total model time across every generation trial for this object, so the
-          // stored cost reflects the trials needed to reach an acceptable mask.
-          inference_seconds: totalInferenceMs / 1000,
-          inference_runs: inferenceRuns,
-          mask_png_base64: mask?.mask_png_base64,
-          prompt: {
-            points: prompts.points,
-            box: boxToPayload(prompts.box),
-          },
-        });
-        setSavedAnnotation(body);
-        refreshResults();
-        setAnnotationSeconds(elapsedSeconds);
-        setTrackedObjects((current) =>
-          current.map((object) =>
-            object.id === activeTrackedObjectId
-              ? { ...object, samIou: body.iou, samDone: true }
-              : object,
-          ),
-        );
-        annotationStart.current = null;
-      } catch (reason: unknown) {
-        setError(reason instanceof Error ? reason.message : String(reason));
-      } finally {
-        setIsSavingAnnotation(false);
-      }
-    } else {
-      setAnnotationSeconds(elapsedSeconds);
-      annotationStart.current = null;
-    }
-  }
-
-  const canRun = Boolean(
-    file &&
-      Object.values(imagePrompts).some((prompt) => prompt.points.length || prompt.box) &&
-      !isRunning,
-  );
 
   return (
     <main className="app-shell">
