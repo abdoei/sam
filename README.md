@@ -123,7 +123,7 @@ baseline; Student B - model/tooling plus evaluation/integration.
 ## Requirements
 
 - Python **3.11 or 3.12** with [uv](https://docs.astral.sh/uv/)
-- Node.js **20+** and [pnpm](https://pnpm.io/) (CI runs Node 20/22)
+- Node.js **22.19+** and [pnpm](https://pnpm.io/) (CI runs Node 22/24)
 - A SAM 2.1 Hiera-Tiny checkpoint + matching config (downloaded separately; weights
   are not stored in Git)
 
@@ -264,14 +264,20 @@ uv run python -m scripts.evaluate_masks
 
 ## Testing & CI
 
-**Backend** (from `backend/`):
+| Backend pipeline | Frontend pipeline |
+| --- | --- |
+| [![Backend CI](https://img.shields.io/github/actions/workflow/status/abdoei/sam/ci.yml?branch=main&label=backend)](https://github.com/abdoei/sam/actions/workflows/ci.yml) | [![Frontend CI](https://img.shields.io/github/actions/workflow/status/abdoei/sam/ci.yml?branch=main&label=frontend)](https://github.com/abdoei/sam/actions/workflows/ci.yml) |
+| Python 3.11 / 3.12 | Node.js 22 / 24 |
+| Ruff + pytest | Oxlint + Node tests + Vitest + build |
+
+Run the backend checks from `backend/`:
 
 ```sh
 uv run ruff check .
 uv run pytest
 ```
 
-**Frontend** (from `frontend/`):
+Run the frontend checks from `frontend/`:
 
 ```sh
 pnpm lint          # oxlint
@@ -281,8 +287,9 @@ pnpm test:ui       # vitest/jsdom only
 pnpm build         # tsc -b + vite build
 ```
 
-CI (`.github/workflows/ci.yml`) runs on push/PR: Ruff + pytest on Python 3.11/3.12, and
-`pnpm lint` + `pnpm test` + `pnpm build` on Node 20/22.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on push/PR:
+Ruff + pytest on Python 3.11/3.12, and `pnpm lint` + `pnpm test` +
+`pnpm build` on Node 22/24.
 
 ## Reproducibility notes
 

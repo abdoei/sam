@@ -162,10 +162,10 @@ def segment_image(
     box = np.asarray(prompt.box, dtype=np.float32) if prompt.box is not None else None
     image_digest = hashlib.sha256(image_bytes).digest()
 
-    import torch
-
     with prediction_lock:
         predictor = get_predictor()
+        import torch
+
         if image_digest != _last_image_digest:
             if _last_image_digest is not None:
                 predictor.reset_predictor()
