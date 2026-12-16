@@ -1266,12 +1266,6 @@ function App() {
     });
   }
 
-  function downloadMask() {
-    if (!mask) return;
-    const name = annotationId.trim() || file?.name.replace(/\.[^.]+$/, "") || "mask";
-    downloadDataUrl(`data:image/png;base64,${mask.mask_png_base64}`, `${name}-sam2-mask.png`);
-  }
-
   async function acceptAnnotation() {
     if (annotationStart.current === null) return;
     const elapsedSeconds = (monotonicNow() - annotationStart.current) / 1000;
@@ -2052,15 +2046,6 @@ function App() {
                       type="button"
                     >
                       {isSavingAnnotation ? "Saving…" : "Accept annotation"}
-                    </button>
-                  )}
-                  {mediaMode === "image" && mask && (
-                    <button
-                      className="secondary-button"
-                      onClick={downloadMask}
-                      type="button"
-                    >
-                      Download PNG
                     </button>
                   )}
                   {mediaMode === "video" && Object.keys(videoMasks).length > 0 && (
