@@ -1,70 +1,69 @@
-import type { ChangeEvent, PointerEvent, RefObject } from "react";
 import { MAX_VIDEO_DURATION_SECONDS } from "../constants/annotation";
-import type { ImageSize, MediaMode, Tool, Viewport } from "../types/annotation";
+import { useAnnotate } from "../context/AnnotateContext";
 
-type Props = {
-  canvasRef: RefObject<HTMLCanvasElement | null>;
-  currentVideoFrame: number;
-  file: File | null;
-  imageSize: ImageSize | null;
-  imageUrl: string | null;
-  isPreparingVideo: boolean;
-  isRunning: boolean;
-  isVideoPlaying: boolean;
-  mediaMode: MediaMode;
-  onCanvasPointerDown: (event: PointerEvent<HTMLCanvasElement>) => void;
-  onCanvasPointerMove: (event: PointerEvent<HTMLCanvasElement>) => void;
-  onCanvasPointerUp: (event: PointerEvent<HTMLCanvasElement>) => void;
-  onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  onImageLoad: (size: ImageSize) => void;
-  imageRef: RefObject<HTMLImageElement | null>;
-  onSampleVideoSegment: (startTime: number) => void;
-  onSeekFrame: (frameIndex: number) => void;
-  onSelectVideoSegmentStart: (startTime: number) => void;
-  onToggleVideoPlayback: () => void;
-  onVideoChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  onVideoEnded: () => void;
-  onVideoTimeUpdate: (time: number, paused: boolean) => void;
-  selectedVideoSegmentStart: number;
-  tool: Tool;
-  videoDuration: number | null;
-  videoFile: File | null;
-  videoFrameInterval: number;
-  videoFrames: Blob[];
-  videoRef: RefObject<HTMLVideoElement | null>;
-  videoSegmentDuration: number;
-  videoSegmentStart: number;
-  videoUrl: string | null;
-  viewport: Viewport | null;
-};
+export function AnnotationStage() {
+  const { state, actions } = useAnnotate();
+  const {
+    canvasRef,
+    currentVideoFrame,
+    file,
+    imageRef,
+    imageSize,
+    imageUrl,
+    isPreparingVideo,
+    isRunning,
+    isVideoPlaying,
+    mediaMode,
+    selectedVideoSegmentStart,
+    tool,
+    videoDuration,
+    videoFile,
+    videoFrames,
+    videoRef,
+    videoSegmentStart,
+    videoUrl,
+    viewport,
+  } = state;
+  const {
+    onCanvasPointerDown,
+    onCanvasPointerMove,
+    onCanvasPointerUp,
+    onFileChange,
+    onImageLoad,
+    onSampleVideoSegment,
+    onSeekFrame,
+    onSelectVideoSegmentStart,
+    onToggleVideoPlayback,
+    onVideoChange,
+    onVideoEnded,
+    onVideoTimeUpdate,
+  } = actions;
 
-export function AnnotationStage(props: Props) {
-  const p = props;
   return (
     <>
-      <div className={`image-stage ${p.mediaMode === "video" ? "video-stage" : ""} ${(p.mediaMode === "image" ? p.imageUrl : p.videoUrl) ? "has-image" : ""}`}>
-        {p.mediaMode === "image" && p.imageUrl ? (
+      <div className={`image-stage ${mediaMode === "video" ? "video-stage" : ""} ${(mediaMode === "image" ? imageUrl : videoUrl) ? "has-image" : ""}`}>
+        {mediaMode === "image" && imageUrl ? (
           <div
-            className={`media-layer ${p.viewport ? "is-zoomed" : ""}`}
-            style={p.viewport ? { aspectRatio: `${p.viewport.width} / ${p.viewport.height}`, width: "100%" } : undefined}
+            className={`media-layer ${viewport ? "is-zoomed" : ""}`}
+            style={viewport ? { aspectRatio: `${viewport.width} / ${viewport.height}`, width: "100%" } : undefined}
           >
             <img
               alt="Selected image for segmentation"
               className="source-image"
               onLoad={(event) => {
                 const target = event.currentTarget;
-                p.onImageLoad({ width: target.naturalWidth, height: target.naturalHeight });
+                onImageLoad({ width: target.naturalWidth, height: target.naturalHeight });
               }}
-              ref={p.imageRef}
-              src={p.imageUrl}
+              ref={imageRef}
+              src={imageUrl}
               style={
-                p.viewport && p.imageSize
+                viewport && imageSize
                   ? {
                       position: "absolute",
-                      left: `${(-p.viewport.x / p.viewport.width) * 100}%`,
-                      top: `${(-p.viewport.y / p.viewport.height) * 100}%`,
-                      width: `${(p.imageSize.width / p.viewport.width) * 100}%`,
-                      height: `${(p.imageSize.height / p.viewport.height) * 100}%`,
+                      left: `${(-viewport.x / viewport.width) * 100}%`,
+                      top: `${(-viewport.y / viewport.height) * 100}%`,
+                      width: `${(imageSize.width / viewport.width) * 100}%`,
+                      height: `${(imageSize.height / viewport.height) * 100}%`,
                       maxWidth: "none",
                       maxHeight: "none",
                     }
@@ -73,42 +72,42 @@ export function AnnotationStage(props: Props) {
             />
             <canvas
               aria-label="Click to add prompts or drag to draw a box"
-              className={`prompt-canvas cursor-${p.tool}`}
-              onPointerDown={p.onCanvasPointerDown}
-              onPointerMove={p.onCanvasPointerMove}
-              onPointerUp={p.onCanvasPointerUp}
-              ref={p.canvasRef}
+              className={`prompt-canvas cursor-${tool}`}
+              onPointerDown={onCanvasPointerDown}
+              onPointerMove={onCanvasPointerMove}
+              onPointerUp={onCanvasPointerUp}
+              ref={canvasRef}
             />
           </div>
-        ) : p.mediaMode === "image" ? (
+        ) : mediaMode === "image" ? (
           <label className="upload-prompt">
-            <input accept="image/png,image/jpeg,image/webp" onChange={p.onFileChange} type="file" />
+            <input accept="image/png,image/jpeg,image/webp" onChange={onFileChange} type="file" />
             <span className="upload-icon" aria-hidden="true">↑</span>
             <strong>Choose an image to begin</strong>
             <span>PNG, JPG, or WebP · up to 15 MiB</span>
             <span className="upload-button">Browse files</span>
           </label>
-        ) : p.videoUrl ? (
+        ) : videoUrl ? (
           <div className="media-layer">
             <video
               className="source-image source-video"
-              onEnded={p.onVideoEnded}
-              onTimeUpdate={(event) => p.onVideoTimeUpdate(event.currentTarget.currentTime, event.currentTarget.paused)}
-              ref={p.videoRef}
-              src={p.videoUrl}
+              onEnded={onVideoEnded}
+              onTimeUpdate={(event) => onVideoTimeUpdate(event.currentTarget.currentTime, event.currentTarget.paused)}
+              ref={videoRef}
+              src={videoUrl}
             />
             <canvas
               aria-label="Click to add video tracking prompts"
-              className={`prompt-canvas cursor-${p.tool}`}
-              onPointerDown={p.onCanvasPointerDown}
-              onPointerMove={p.onCanvasPointerMove}
-              onPointerUp={p.onCanvasPointerUp}
-              ref={p.canvasRef}
+              className={`prompt-canvas cursor-${tool}`}
+              onPointerDown={onCanvasPointerDown}
+              onPointerMove={onCanvasPointerMove}
+              onPointerUp={onCanvasPointerUp}
+              ref={canvasRef}
             />
           </div>
         ) : (
           <label className="upload-prompt">
-            <input accept="video/mp4,.mp4" onChange={p.onVideoChange} type="file" />
+            <input accept="video/mp4,.mp4" onChange={onVideoChange} type="file" />
             <span className="upload-icon" aria-hidden="true">▶</span>
             <strong>Choose a video to track</strong>
             <span>MP4 · track up to 15 seconds from any point · sampled at 2 frames/second</span>
@@ -117,79 +116,79 @@ export function AnnotationStage(props: Props) {
         )}
       </div>
 
-      {p.mediaMode === "video" && p.videoUrl && (
+      {mediaMode === "video" && videoUrl && (
         <div className="video-segment-control">
           <label>
-            Tracking segment starts at <strong>{p.selectedVideoSegmentStart.toFixed(1)}s</strong>
-            {p.videoDuration !== null && (
+            Tracking segment starts at <strong>{selectedVideoSegmentStart.toFixed(1)}s</strong>
+            {videoDuration !== null && (
               <input
                 aria-label="Choose tracking segment start"
-                disabled={p.isPreparingVideo || p.isRunning || p.videoDuration <= MAX_VIDEO_DURATION_SECONDS}
-                max={Math.max(0, Math.floor((p.videoDuration - MAX_VIDEO_DURATION_SECONDS) * 2) / 2)}
+                disabled={isPreparingVideo || isRunning || videoDuration <= MAX_VIDEO_DURATION_SECONDS}
+                max={Math.max(0, Math.floor((videoDuration - MAX_VIDEO_DURATION_SECONDS) * 2) / 2)}
                 min={0}
-                onChange={(event) => p.onSelectVideoSegmentStart(Number(event.currentTarget.value))}
+                onChange={(event) => onSelectVideoSegmentStart(Number(event.currentTarget.value))}
                 step={0.5}
                 type="range"
-                value={p.selectedVideoSegmentStart}
+                value={selectedVideoSegmentStart}
               />
             )}
           </label>
           <span>
-            Active segment starts at {p.videoSegmentStart.toFixed(1)}s · Tracking {Math.min(MAX_VIDEO_DURATION_SECONDS, p.videoDuration ?? 0).toFixed(1)}s of {(p.videoDuration ?? 0).toFixed(1)}s
+            Active segment starts at {videoSegmentStart.toFixed(1)}s · Tracking {Math.min(MAX_VIDEO_DURATION_SECONDS, videoDuration ?? 0).toFixed(1)}s of {(videoDuration ?? 0).toFixed(1)}s
           </span>
-          {p.videoFile && p.videoDuration !== null && p.videoDuration > MAX_VIDEO_DURATION_SECONDS && (
+          {videoFile && videoDuration !== null && videoDuration > MAX_VIDEO_DURATION_SECONDS && (
             <button
               className="secondary-button"
-              disabled={p.isPreparingVideo || p.isRunning || p.selectedVideoSegmentStart === p.videoSegmentStart}
-              onClick={() => p.onSampleVideoSegment(p.selectedVideoSegmentStart)}
+              disabled={isPreparingVideo || isRunning || selectedVideoSegmentStart === videoSegmentStart}
+              onClick={() => onSampleVideoSegment(selectedVideoSegmentStart)}
               type="button"
             >
-              {p.isPreparingVideo ? "Sampling…" : "Apply tracking segment"}
+              {isPreparingVideo ? "Sampling…" : "Apply tracking segment"}
             </button>
           )}
         </div>
       )}
 
-      {p.mediaMode === "video" && p.videoUrl && (
+      {mediaMode === "video" && videoUrl && (
         <div className="video-controls">
-          <button className="secondary-button" onClick={p.onToggleVideoPlayback} type="button">
-            {p.isVideoPlaying ? "Pause" : "Play"}
+          <button className="secondary-button" onClick={onToggleVideoPlayback} type="button">
+            {isVideoPlaying ? "Pause" : "Play"}
           </button>
           <input
             aria-label="Seek video frame"
-            disabled={!p.videoFrames.length}
-            max={Math.max(0, p.videoFrames.length - 1)}
+            disabled={!videoFrames.length}
+            max={Math.max(0, videoFrames.length - 1)}
             min={0}
-            onChange={(event) => p.onSeekFrame(Number(event.currentTarget.value))}
+            onChange={(event) => onSeekFrame(Number(event.currentTarget.value))}
             step={1}
             type="range"
-            value={p.currentVideoFrame}
+            value={currentVideoFrame}
           />
           <span>
-            Frame {p.videoFrames.length ? p.currentVideoFrame + 1 : 0} / {p.videoFrames.length}
+            Frame {videoFrames.length ? currentVideoFrame + 1 : 0} / {videoFrames.length}
           </span>
         </div>
       )}
 
-      {p.mediaMode === "image" && p.imageUrl && (
+      {mediaMode === "image" && imageUrl && (
         <div className="image-footer">
           <div>
-            <strong>{p.file?.name}</strong>
-            {p.imageSize && <span>{p.imageSize.width} × {p.imageSize.height}px</span>}
+            <strong>{file?.name}</strong>
+            {imageSize && <span>{imageSize.width} × {imageSize.height}px</span>}
           </div>
           <label className="change-image">
             Change image
-            <input accept="image/png,image/jpeg,image/webp" onChange={p.onFileChange} type="file" />
+            <input accept="image/png,image/jpeg,image/webp" onChange={onFileChange} type="file" />
           </label>
         </div>
       )}
-      {p.mediaMode === "video" && p.videoUrl && (
+      {mediaMode === "video" && videoUrl && (
         <div className="image-footer">
           <div>
-            <strong>{p.videoFile?.name}</strong>
-            <span>{p.videoFrames.length} tracking frames · frame {p.currentVideoFrame + 1}</span>
+            <strong>{videoFile?.name}</strong>
+            <span>{videoFrames.length} tracking frames · frame {currentVideoFrame + 1}</span>
           </div>
-          <span className="video-footnote">Add prompts for each object, then track them through the clip.</span>
+          <span className="video-footnote">Add prompts for each object, then track them through the cli</span>
         </div>
       )}
     </>

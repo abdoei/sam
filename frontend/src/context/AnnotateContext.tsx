@@ -74,6 +74,7 @@ export type AnnotateState = {
   videoMasks: Record<string, Array<string | null>>;
   videoPrompts: Record<number, Record<number, VideoFramePrompts>>;
   videoRef: RefObject<HTMLVideoElement | null>;
+  selectedVideoSegmentStart: number;
   videoSegmentDuration: number;
   videoSegmentStart: number;
   videoUrl: string | null;

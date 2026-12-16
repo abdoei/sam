@@ -707,6 +707,7 @@ function App() {
           videoMasks,
           videoPrompts,
           videoRef,
+          selectedVideoSegmentStart,
           videoSegmentDuration,
           videoSegmentStart,
           videoUrl,
@@ -784,58 +785,6 @@ function App() {
           onVideoChange: (event) => void handleVideoChange(event),
           onVideoEnded: () => setIsVideoPlaying(false),
           onVideoTimeUpdate: handleTimeUpdate,
-        }}
-        stage={{
-          canvasRef,
-          currentVideoFrame,
-          file,
-          imageRef,
-          imageSize,
-          imageUrl,
-          isPreparingVideo,
-          isRunning,
-          isVideoPlaying,
-          mediaMode,
-          onCanvasPointerDown: handleCanvasPointerDown,
-          onCanvasPointerMove: (event) => {
-            handleOutlinePointerMove(event);
-            handleBoxMove(event);
-          },
-          onCanvasPointerUp: (event) => {
-            handleOutlinePointerUp();
-            handleBoxEnd(event);
-          },
-          onFileChange: handleFileChange,
-          onImageLoad: (size) => {
-            setImageSize(size);
-            if (canvasRef.current) {
-              canvasRef.current.width = size.width;
-              canvasRef.current.height = size.height;
-            }
-          },
-          onSampleVideoSegment: (startTime) => {
-            if (videoFile) void sampleVideoSegment(videoFile, startTime);
-          },
-          onSeekFrame: seekFrame,
-          onSelectVideoSegmentStart: (startTime) => {
-            setSelectedVideoSegmentStart(startTime);
-            selectSegmentStart(startTime);
-          },
-          onToggleVideoPlayback: togglePlayback,
-          onVideoChange: (event) => void handleVideoChange(event),
-          onVideoEnded: () => setIsVideoPlaying(false),
-          onVideoTimeUpdate: handleTimeUpdate,
-          selectedVideoSegmentStart,
-          tool,
-          videoDuration,
-          videoFile,
-          videoFrameInterval,
-          videoFrames,
-          videoRef,
-          videoSegmentDuration,
-          videoSegmentStart,
-          videoUrl,
-          viewport,
         }}
         sidebar={{
           activeObjectPrompts,

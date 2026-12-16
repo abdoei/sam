@@ -12,7 +12,6 @@ type Props = {
   config?: string;
   state: AnnotateState;
   actions: AnnotateActions;
-  stage: ComponentProps<typeof AnnotationStage>;
   sidebar: ComponentProps<typeof PromptSidebar>;
 };
 
@@ -22,7 +21,6 @@ export function AnnotateView({
   config,
   state,
   actions,
-  stage,
   sidebar,
 }: Props) {
   return (
@@ -32,7 +30,7 @@ export function AnnotateView({
         <div className="workspace">
           <section className="canvas-panel" aria-label="Image annotation canvas">
             <CanvasToolbar />
-            <AnnotationStage {...stage} />
+            <AnnotationStage />
           </section>
           <PromptSidebar {...sidebar} />
         </div>
