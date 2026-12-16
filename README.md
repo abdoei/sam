@@ -1,5 +1,7 @@
 # SAM2 Interactive Annotation
 
+[![CI](https://github.com/abdoei/sam/actions/workflows/ci.yml/badge.svg)](https://github.com/abdoei/sam/actions/workflows/ci.yml)
+
 A small, local web application for multi-object image/video annotation with SAM2
 point and rectangle prompts.
 The backend is Python/FastAPI and the frontend is React, TypeScript, and Vite. Model
