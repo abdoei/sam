@@ -6,12 +6,12 @@ import { TopBar } from "./components/TopBar";
 import { AnnotateIntro } from "./components/AnnotateIntro";
 import { PromptSidebar } from "./components/PromptSidebar";
 import { CanvasToolbar } from "./components/CanvasToolbar";
+import { AnnotationStage } from "./components/AnnotationStage";
 import { ResultsPage } from "./ResultsPage";
 import { SavedMaskPreview } from "./SavedMaskPreview";
 import { visibleLayers } from "./canvasLayers.mts";
 import {
   INITIAL_TRACKED_OBJECT,
-  MAX_VIDEO_DURATION_SECONDS,
   OUTLINE_TOOLS,
   POLYGON_CLOSE_DISTANCE,
   FREEHAND_SAMPLE_DISTANCE,
@@ -1355,295 +1355,85 @@ function App() {
             videoPrompts={videoPrompts}
             viewport={viewport}
           />
-          <div
-            className={`image-stage ${mediaMode === "video" ? "video-stage" : ""} ${(mediaMode === "image" ? imageUrl : videoUrl) ? "has-image" : ""}`}
-          >
-            {mediaMode === "image" && imageUrl ? (
-              <div
-                className={`media-layer ${viewport ? "is-zoomed" : ""}`}
-                style={
-                  viewport
-                    ? {
-                        aspectRatio: `${viewport.width} / ${viewport.height}`,
-                        width: "100%",
-                      }
-                    : undefined
+          <AnnotationStage
+            canvasRef={canvasRef}
+            currentVideoFrame={currentVideoFrame}
+            file={file}
+            imageRef={imageRef}
+            imageSize={imageSize}
+            imageUrl={imageUrl}
+            isPreparingVideo={isPreparingVideo}
+            isRunning={isRunning}
+            isVideoPlaying={isVideoPlaying}
+            mediaMode={mediaMode}
+            onCanvasPointerDown={handleCanvasPointerDown}
+            onCanvasPointerMove={(event) => {
+              handleOutlinePointerMove(event);
+              handleBoxMove(event);
+            }}
+            onCanvasPointerUp={(event) => {
+              handleOutlinePointerUp();
+              handleBoxEnd(event);
+            }}
+            onFileChange={handleFileChange}
+            onImageLoad={(size) => {
+              setImageSize(size);
+              if (canvasRef.current) {
+                canvasRef.current.width = size.width;
+                canvasRef.current.height = size.height;
+              }
+            }}
+            onSampleVideoSegment={(startTime) => {
+              if (videoFile) void sampleVideoSegment(videoFile, startTime);
+            }}
+            onSeekFrame={(frameIndex) => {
+              setCurrentVideoFrame(frameIndex);
+              if (videoRef.current) {
+                videoRef.current.currentTime = videoSegmentStart + frameIndex * videoFrameInterval;
+              }
+            }}
+            onSelectVideoSegmentStart={(startTime) => {
+              setSelectedVideoSegmentStart(startTime);
+              videoRef.current?.pause();
+              setIsVideoPlaying(false);
+              if (videoRef.current) videoRef.current.currentTime = startTime;
+            }}
+            onToggleVideoPlayback={() => {
+              const player = videoRef.current;
+              if (!player) return;
+              if (player.paused) {
+                player.play().then(() => setIsVideoPlaying(true)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+              } else {
+                player.pause();
+                setIsVideoPlaying(false);
+              }
+            }}
+            onVideoChange={(event) => void handleVideoChange(event)}
+            onVideoEnded={() => setIsVideoPlaying(false)}
+            onVideoTimeUpdate={(time, paused) => {
+              const segmentEnd = videoSegmentStart + videoSegmentDuration;
+              if (time >= segmentEnd && !paused) {
+                if (videoRef.current) {
+                  videoRef.current.pause();
+                  videoRef.current.currentTime = Math.max(videoSegmentStart, segmentEnd - 0.01);
                 }
-              >
-                <img
-                  alt="Selected image for segmentation"
-                  className="source-image"
-                  onLoad={(event) => {
-                    const target = event.currentTarget;
-                    const size = {
-                      width: target.naturalWidth,
-                      height: target.naturalHeight,
-                    };
-                    setImageSize(size);
-                    if (canvasRef.current) {
-                      canvasRef.current.width = size.width;
-                      canvasRef.current.height = size.height;
-                    }
-                  }}
-                  ref={imageRef}
-                  src={imageUrl}
-                  style={
-                    viewport && imageSize
-                      ? {
-                          // Scaled up and offset inside the clipped media layer so
-                          // exactly the viewport region shows; the canvas scales
-                          // with it and keeps its one-to-one overlay.
-                          position: "absolute",
-                          left: `${(-viewport.x / viewport.width) * 100}%`,
-                          top: `${(-viewport.y / viewport.height) * 100}%`,
-                          width: `${(imageSize.width / viewport.width) * 100}%`,
-                          height: `${(imageSize.height / viewport.height) * 100}%`,
-                          maxWidth: "none",
-                          maxHeight: "none",
-                        }
-                      : undefined
-                  }
-                />
-                <canvas
-                  aria-label="Click to add prompts or drag to draw a box"
-                  className={`prompt-canvas cursor-${tool}`}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={(event) => {
-                    handleOutlinePointerMove(event);
-                    handleBoxMove(event);
-                  }}
-                  onPointerUp={(event) => {
-                    handleOutlinePointerUp();
-                    handleBoxEnd(event);
-                  }}
-                  ref={canvasRef}
-                />
-              </div>
-            ) : mediaMode === "image" ? (
-              <label className="upload-prompt">
-                <input
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleFileChange}
-                  type="file"
-                />
-                <span className="upload-icon" aria-hidden="true">
-                  ↑
-                </span>
-                <strong>Choose an image to begin</strong>
-                <span>PNG, JPG, or WebP · up to 15 MiB</span>
-                <span className="upload-button">Browse files</span>
-              </label>
-            ) : videoUrl ? (
-              <div className="media-layer">
-                <video
-                  className="source-image source-video"
-                  onEnded={() => setIsVideoPlaying(false)}
-                  onTimeUpdate={(event) => {
-                    const time = event.currentTarget.currentTime;
-                    const segmentEnd = videoSegmentStart + videoSegmentDuration;
-                    if (time >= segmentEnd && !event.currentTarget.paused) {
-                      event.currentTarget.pause();
-                      event.currentTarget.currentTime = Math.max(
-                        videoSegmentStart,
-                        segmentEnd - 0.01,
-                      );
-                      setIsVideoPlaying(false);
-                    }
-                    const frameIndex = Math.min(
-                      videoFrames.length - 1,
-                      Math.round(
-                        Math.max(0, time - videoSegmentStart) /
-                          videoFrameInterval,
-                      ),
-                    );
-                    if (frameIndex >= 0) setCurrentVideoFrame(frameIndex);
-                  }}
-                  ref={videoRef}
-                  src={videoUrl}
-                />
-                <canvas
-                  aria-label="Click to add video tracking prompts"
-                  className={`prompt-canvas cursor-${tool}`}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={(event) => {
-                    handleOutlinePointerMove(event);
-                    handleBoxMove(event);
-                  }}
-                  onPointerUp={(event) => {
-                    handleOutlinePointerUp();
-                    handleBoxEnd(event);
-                  }}
-                  ref={canvasRef}
-                />
-              </div>
-            ) : (
-              <label className="upload-prompt">
-                <input
-                  accept="video/mp4,.mp4"
-                  onChange={(event) => void handleVideoChange(event)}
-                  type="file"
-                />
-                <span className="upload-icon" aria-hidden="true">
-                  ▶
-                </span>
-                <strong>Choose a video to track</strong>
-                  <span>
-                    MP4 · track up to 15 seconds from any point · sampled at 2
-                    frames/second
-                  </span>
-                  <span className="upload-button">Browse videos</span>
-              </label>
-            )}
-          </div>
-
-          {mediaMode === "video" && videoUrl && (
-            <div className="video-segment-control">
-              <label>
-                Tracking segment starts at{" "}
-                <strong>{selectedVideoSegmentStart.toFixed(1)}s</strong>
-                {videoDuration !== null && (
-                  <input
-                    aria-label="Choose tracking segment start"
-                    disabled={
-                      isPreparingVideo ||
-                      isRunning ||
-                      videoDuration <= MAX_VIDEO_DURATION_SECONDS
-                    }
-                    max={Math.max(
-                      0,
-                      Math.floor(
-                        (videoDuration - MAX_VIDEO_DURATION_SECONDS) * 2,
-                      ) / 2,
-                    )}
-                    min={0}
-                    onChange={(event) => {
-                      const startTime = Number(event.currentTarget.value);
-                      setSelectedVideoSegmentStart(startTime);
-                      videoRef.current?.pause();
-                      setIsVideoPlaying(false);
-                      if (videoRef.current) {
-                        videoRef.current.currentTime = startTime;
-                      }
-                    }}
-                    step={0.5}
-                    type="range"
-                    value={selectedVideoSegmentStart}
-                  />
-                )}
-              </label>
-              <span>
-                Active segment starts at {videoSegmentStart.toFixed(1)}s ·{" "}
-                Tracking{" "}
-                {Math.min(
-                  MAX_VIDEO_DURATION_SECONDS,
-                  videoDuration ?? 0,
-                ).toFixed(1)}
-                s of {(videoDuration ?? 0).toFixed(1)}s
-              </span>
-              {videoFile && videoDuration !== null &&
-                videoDuration > MAX_VIDEO_DURATION_SECONDS && (
-                  <button
-                    className="secondary-button"
-                    disabled={
-                      isPreparingVideo ||
-                      isRunning ||
-                      selectedVideoSegmentStart === videoSegmentStart
-                    }
-                    onClick={() =>
-                      void sampleVideoSegment(
-                        videoFile,
-                        selectedVideoSegmentStart,
-                      )
-                    }
-                    type="button"
-                  >
-                    {isPreparingVideo ? "Sampling…" : "Apply tracking segment"}
-                  </button>
-                )}
-            </div>
-          )}
-
-          {mediaMode === "video" && videoUrl && (
-            <div className="video-controls">
-              <button
-                className="secondary-button"
-                onClick={() => {
-                  const player = videoRef.current;
-                  if (!player) return;
-                  if (player.paused) {
-                    player.play()
-                      .then(() => setIsVideoPlaying(true))
-                      .catch((reason: unknown) =>
-                        setError(
-                          reason instanceof Error ? reason.message : String(reason),
-                        ),
-                      );
-                  } else {
-                    player.pause();
-                    setIsVideoPlaying(false);
-                  }
-                }}
-                type="button"
-              >
-                {isVideoPlaying ? "Pause" : "Play"}
-              </button>
-              <input
-                aria-label="Seek video frame"
-                disabled={!videoFrames.length}
-                max={Math.max(0, videoFrames.length - 1)}
-                min={0}
-                onChange={(event) => {
-                  const frameIndex = Number(event.currentTarget.value);
-                  setCurrentVideoFrame(frameIndex);
-                  if (videoRef.current) {
-                    videoRef.current.currentTime =
-                      videoSegmentStart + frameIndex * videoFrameInterval;
-                  }
-                }}
-                step={1}
-                type="range"
-                value={currentVideoFrame}
-              />
-              <span>
-                Frame {videoFrames.length ? currentVideoFrame + 1 : 0} /{" "}
-                {videoFrames.length}
-              </span>
-            </div>
-          )}
-
-          {mediaMode === "image" && imageUrl && (
-            <div className="image-footer">
-              <div>
-                <strong>{file?.name}</strong>
-                {imageSize && (
-                  <span>
-                    {imageSize.width} × {imageSize.height}px
-                  </span>
-                )}
-              </div>
-              <label className="change-image">
-                Change image
-                <input
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleFileChange}
-                  type="file"
-                />
-              </label>
-            </div>
-          )}
-          {mediaMode === "video" && videoUrl && (
-            <div className="image-footer">
-              <div>
-                <strong>{videoFile?.name}</strong>
-                <span>
-                  {videoFrames.length} tracking frames · frame {currentVideoFrame + 1}
-                </span>
-              </div>
-              <span className="video-footnote">
-                Add prompts for each object, then track them through the clip.
-              </span>
-            </div>
-          )}
+                setIsVideoPlaying(false);
+              }
+              const frameIndex = Math.min(videoFrames.length - 1, Math.round(Math.max(0, time - videoSegmentStart) / videoFrameInterval));
+              if (frameIndex >= 0) setCurrentVideoFrame(frameIndex);
+            }}
+            selectedVideoSegmentStart={selectedVideoSegmentStart}
+            tool={tool}
+            videoDuration={videoDuration}
+            videoFile={videoFile}
+            videoFrameInterval={videoFrameInterval}
+            videoFrames={videoFrames}
+            videoRef={videoRef}
+            videoSegmentDuration={videoSegmentDuration}
+            videoSegmentStart={videoSegmentStart}
+            videoUrl={videoUrl}
+            viewport={viewport}
+          />
         </section>
 
         <PromptSidebar
