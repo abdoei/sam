@@ -23,7 +23,7 @@ export const MAX_VIDEO_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_VIDEO_FRAME_DIMENSION = 1280;
 
 /** Prompt markers keep these sizes in on-screen pixels, at any zoom level. */
-export const POINT_SCREEN_RADIUS = 4;
+export const POINT_SCREEN_RADIUS = 2;
 export const POINT_OUTLINE_SCREEN_WIDTH = 1;
 export const BOX_SCREEN_WIDTH = 2;
 
