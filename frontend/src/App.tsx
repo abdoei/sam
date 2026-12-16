@@ -10,7 +10,6 @@ import { visibleLayers } from "./canvasLayers.mts";
 import {
   INITIAL_TRACKED_OBJECT,
   OUTLINE_TOOLS,
-  REFERENCE_MASK_FLASH_MS,
 } from "./constants/annotation";
 import { useCanvasRenderer } from "./hooks/useCanvasRenderer";
 import { useCocoDataset } from "./hooks/useCocoDataset";
@@ -18,6 +17,7 @@ import { useHealthStatus } from "./hooks/useHealthStatus";
 import { useResultsManager } from "./hooks/useResultsManager";
 import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { usePromptEditing } from "./hooks/usePromptEditing";
+import { useReferenceMasks } from "./hooks/useReferenceMasks";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
 import { annotationApi } from "./services/annotationApi";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -61,10 +61,7 @@ function App() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState<ImageSize | null>(null);
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const [showReferenceMask, setShowReferenceMask] = useState(false);
-  const [referenceMasks, setReferenceMasks] = useState<
-    Record<number, Record<number, string>>
-  >({});
+
   const [tool, setTool] = useState<Tool>("positive");
   const [annotationApproach, setAnnotationApproach] =
     useState<AnnotationApproach>("sam2");
@@ -107,7 +104,7 @@ function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxStart = useRef<{ x: number; y: number } | null>(null);
   const annotationStart = useRef<number | null>(null);
-  const referenceFlashTimeout = useRef<number | null>(null);
+
   const clearOutlineDrawingRef = useRef<() => void>(() => {});
 
   const resetTiming = () => {
@@ -173,6 +170,13 @@ function App() {
     () => trackedObjects.find((object) => object.id === activeTrackedObjectId),
     [trackedObjects, activeTrackedObjectId],
   );
+
+  const { showReferenceMask, setShowReferenceMask, referenceMaskBase64, flashReferenceMask, toggleReferenceMask } = useReferenceMasks({
+    mediaMode,
+    selectedCocoImageId,
+    activeTargetAnnId: activeTarget?.annId,
+    cocoImages,
+  });
 
   const {
     outlineParts,
@@ -253,33 +257,6 @@ function App() {
     setViewport(zoomViewportFor(annotation?.bbox ?? null, imageSize));
   }
 
-  // Briefly reveal the target's reference mask when its row is chosen, so the
-  // annotator can confirm which object the row refers to. The manual toggle is
-  // restored afterwards, so a flash never leaves the reference switched on.
-  function flashReferenceMask(object: TrackedObject | undefined) {
-    if (referenceFlashTimeout.current !== null) {
-      window.clearTimeout(referenceFlashTimeout.current);
-      referenceFlashTimeout.current = null;
-    }
-    if (mediaMode !== "image" || object?.annId === undefined) return;
-
-    setShowReferenceMask(true);
-    referenceFlashTimeout.current = window.setTimeout(() => {
-      setShowReferenceMask(false);
-      referenceFlashTimeout.current = null;
-    }, REFERENCE_MASK_FLASH_MS);
-  }
-
-  useEffect(() => {
-    return () => {
-      if (referenceFlashTimeout.current !== null) {
-        window.clearTimeout(referenceFlashTimeout.current);
-      }
-    };
-  }, []);
-
-
-
   useEffect(() => {
     return () => {
       if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -302,60 +279,6 @@ function App() {
       canvasRef.current.height = imageSize.height;
     }
   }, [imageSize, mediaMode, videoUrl, viewport]);
-
-  // The reference mask only applies to the currently selected COCO target; derive
-  // that rather than remembering to clear it whenever the selection changes.
-  const referenceMaskBase64 = useMemo(() => {
-    const annId = activeTarget?.annId;
-    if (
-      !showReferenceMask ||
-      mediaMode !== "image" ||
-      selectedCocoImageId === null ||
-      annId === undefined
-    ) {
-      return null;
-    }
-    return referenceMasks[selectedCocoImageId]?.[annId] ?? null;
-  }, [activeTarget?.annId, mediaMode, referenceMasks, selectedCocoImageId, showReferenceMask]);
-
-  // Load every ground-truth mask for the selected image as soon as it is chosen,
-  // so the reference appears immediately both when the toggle is switched on and
-  // during the brief flash after a row is picked.
-  useEffect(() => {
-    if (mediaMode !== "image" || selectedCocoImageId === null) {
-      return;
-    }
-    const image = cocoImages.find((item) => item.id === selectedCocoImageId);
-    if (!image) return;
-    const missing = image.annotations.filter(
-      (annotation) => !referenceMasks[selectedCocoImageId]?.[annotation.id],
-    );
-    if (!missing.length) return;
-
-    let active = true;
-    void Promise.all(
-      missing.map(async (annotation) => {
-        const encoded = await annotationApi.getCocoMaskBase64(selectedCocoImageId, annotation.id).catch(() => null);
-        return encoded ? ([annotation.id, encoded] as const) : null;
-      }),
-    ).then((loaded) => {
-      if (!active) return;
-      const usable = loaded.filter(
-        (entry): entry is readonly [number, string] => entry !== null,
-      );
-      if (!usable.length) return;
-      setReferenceMasks((current) => ({
-        ...current,
-        [selectedCocoImageId]: {
-          ...current[selectedCocoImageId],
-          ...Object.fromEntries(usable),
-        },
-      }));
-    });
-    return () => {
-      active = false;
-    };
-  }, [cocoImages, mediaMode, referenceMasks, selectedCocoImageId, showReferenceMask]);
 
   useCanvasRenderer({
     canvasRef,
@@ -993,13 +916,7 @@ function App() {
             setTool("positive");
             clearOutlineDrawing();
           },
-          onToggleReferenceMask: () => {
-            if (referenceFlashTimeout.current !== null) {
-              window.clearTimeout(referenceFlashTimeout.current);
-              referenceFlashTimeout.current = null;
-            }
-            setShowReferenceMask((current) => !current);
-          },
+          onToggleReferenceMask: toggleReferenceMask,
           onVideoChange: (event) => void handleVideoChange(event),
           outline,
           outlineParts,
