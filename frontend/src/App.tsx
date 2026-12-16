@@ -18,6 +18,7 @@ import { useResultsManager } from "./hooks/useResultsManager";
 import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { usePromptEditing } from "./hooks/usePromptEditing";
 import { useReferenceMasks } from "./hooks/useReferenceMasks";
+import { useAnnotationTimer } from "./hooks/useAnnotationTimer";
 import { useImageSegmentation } from "./hooks/useImageSegmentation";
 import { useBoxInteraction } from "./hooks/useBoxInteraction";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
@@ -38,7 +39,6 @@ import type {
   Viewport,
 } from "./types/annotation";
 import { createEmptyPrompt, objectsFromAnnotations } from "./utils/objects";
-import { monotonicNow } from "./utils/time";
 
 function App() {
   const [file, setFile] = useState<File | null>(null);
@@ -103,7 +103,7 @@ function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
-  const annotationStart = useRef<number | null>(null);
+  const timer = useAnnotationTimer();
 
   const clearOutlineDrawingRef = useRef<() => void>(() => {});
 
@@ -112,14 +112,14 @@ function App() {
     setInferenceMs(null);
     setTotalInferenceMs(0);
     setInferenceRuns(0);
-    annotationStart.current = null;
+    timer.reset();
   };
 
   const video = useVideoWorkspace({
     trackedObjects,
     videoRef,
     canvasRef,
-    annotationStart,
+    timer,
     onError: setError,
     onSetImageSize: setImageSize,
     onBeforeVideoLoad: () => {
@@ -207,7 +207,7 @@ function App() {
     activeTarget,
     activeTrackedObjectId,
     tool,
-    annotationStart,
+    timer,
     onRefreshResults: refreshResults,
     onError: setError,
     onSetAnnotationSeconds: setAnnotationSeconds,
@@ -291,8 +291,7 @@ function App() {
   }, [imageSize, mediaMode, videoUrl, viewport]);
 
   function startAnnotation() {
-    if (annotationStart.current === null)
-      annotationStart.current = monotonicNow();
+    timer.start();
     setAnnotationSeconds(null);
   }
 
@@ -360,7 +359,7 @@ function App() {
     setInferenceRuns(0);
     setAnnotationSeconds(null);
     setSavedAnnotation(null);
-    annotationStart.current = null;
+    timer.reset();
   }
 
   async function loadCocoImage(imageId: number) {
@@ -393,7 +392,7 @@ function App() {
     setInferenceRuns(0);
       setAnnotationSeconds(null);
       setSavedAnnotation(null);
-      annotationStart.current = null;
+      timer.reset();
     } catch (reason: unknown) {
       setDatasetError(
         reason instanceof Error ? reason.message : String(reason),
@@ -543,7 +542,7 @@ function App() {
     mediaMode,
     annotationApproach,
     currentVideoFrame,
-    annotationStart,
+    timer,
     setTrackedObjects,
     setActiveTrackedObjectId,
     setVideoPrompts,
@@ -581,7 +580,7 @@ function App() {
     mask,
     totalInferenceMs,
     inferenceRuns,
-    annotationStart,
+    timer,
     onError: setError,
     onSetImageMasks: setImageMasks,
     onSetMask: setMask,

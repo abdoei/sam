@@ -1,4 +1,5 @@
 import { nextTrackedObject } from "../utils/objects";
+import type { AnnotationTimer } from "./useAnnotationTimer";
 import type { Dispatch, SetStateAction } from "react";
 import type {
   AnnotationApproach,
@@ -15,7 +16,7 @@ type Params = {
   mediaMode: MediaMode;
   annotationApproach: AnnotationApproach;
   currentVideoFrame: number;
-  annotationStart: { current: number | null };
+  timer: AnnotationTimer;
   setTrackedObjects: Dispatch<SetStateAction<TrackedObject[]>>;
   setActiveTrackedObjectId: Dispatch<SetStateAction<number>>;
   setVideoPrompts: Dispatch<SetStateAction<Record<number, Record<number, VideoFramePrompts>>>>;
@@ -40,7 +41,7 @@ export function useObjectLifecycle({
   mediaMode,
   annotationApproach,
   currentVideoFrame,
-  annotationStart,
+  timer,
   setTrackedObjects,
   setActiveTrackedObjectId,
   setVideoPrompts,
@@ -122,7 +123,7 @@ export function useObjectLifecycle({
       setTotalInferenceMs(0);
       setInferenceRuns(0);
       setAnnotationSeconds(null);
-      annotationStart.current = null;
+      timer.reset();
       return;
     }
     setImagePrompts((current) => {
@@ -142,7 +143,7 @@ export function useObjectLifecycle({
     setInferenceRuns(0);
     setAnnotationSeconds(null);
     setSavedAnnotation(null);
-    annotationStart.current = null;
+    timer.reset();
     // The row shows the score the cleared mask earned; leaving it there claims a
     // result that no longer exists.
     setTrackedObjects((current) =>
@@ -181,7 +182,7 @@ export function useObjectLifecycle({
     setInferenceRuns(0);
     setAnnotationSeconds(null);
     setSavedAnnotation(null);
-    annotationStart.current = null;
+    timer.reset();
     if (annotationApproach === "outline") clearOutline();
   }
 

@@ -3,6 +3,7 @@ import { annotationApi } from "../services/annotationApi";
 import { boxToPayload } from "../types/api";
 import type { SavedAnnotation, SegmentResponse, TrackedObject, VideoFramePrompts } from "../types/annotation";
 import { monotonicNow } from "../utils/time";
+import type { AnnotationTimer } from "./useAnnotationTimer";
 
 type Params = {
   file: File | null;
@@ -14,7 +15,7 @@ type Params = {
   mask: SegmentResponse | null;
   totalInferenceMs: number;
   inferenceRuns: number;
-  annotationStart: { current: number | null };
+  timer: AnnotationTimer;
   onError: (message: string | null) => void;
   onSetImageMasks: (masks: Record<number, SegmentResponse>) => void;
   onSetMask: (mask: SegmentResponse | null) => void;
@@ -38,7 +39,7 @@ export function useImageSegmentation({
   mask,
   totalInferenceMs,
   inferenceRuns,
-  annotationStart,
+  timer,
   onError,
   onSetImageMasks,
   onSetMask,
@@ -96,8 +97,8 @@ export function useImageSegmentation({
   }
 
   async function acceptAnnotation() {
-    if (annotationStart.current === null) return;
-    const elapsedSeconds = (monotonicNow() - annotationStart.current) / 1000;
+    const elapsedSeconds = timer.elapsedSeconds();
+    if (elapsedSeconds === null) return;
     const targetAnnotationId = activeTarget?.annId ?? Number(annotationId);
     if (selectedCocoImageId !== null && targetAnnotationId) {
       const prompts = imagePrompts[activeTrackedObjectId] ?? { points: [], box: null };
@@ -122,7 +123,7 @@ export function useImageSegmentation({
         onRefreshResults();
         onSetAnnotationSeconds(elapsedSeconds);
         onMarkSamDone(activeTrackedObjectId, body.iou);
-        annotationStart.current = null;
+        timer.reset();
       } catch (reason: unknown) {
         onError(reason instanceof Error ? reason.message : String(reason));
       } finally {
@@ -130,7 +131,7 @@ export function useImageSegmentation({
       }
     } else {
       onSetAnnotationSeconds(elapsedSeconds);
-      annotationStart.current = null;
+      timer.reset();
     }
   }
 

@@ -7,12 +7,13 @@ import { downloadDataUrl } from "../utils/download";
 import { monotonicNow } from "../utils/time";
 import { boxToPayload } from "../types/api";
 import type { ImageSize, TrackedObject, VideoFramePrompts } from "../types/annotation";
+import type { AnnotationTimer } from "./useAnnotationTimer";
 
 type Params = {
   trackedObjects: TrackedObject[];
   videoRef: RefObject<HTMLVideoElement | null>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
-  annotationStart: { current: number | null };
+  timer: AnnotationTimer;
   onError: (message: string | null) => void;
   onSetImageSize: (size: ImageSize | null) => void;
   onBeforeVideoLoad: () => void;
@@ -26,7 +27,7 @@ export function useVideoWorkspace({
   trackedObjects,
   videoRef,
   canvasRef,
-  annotationStart,
+  timer,
   onError,
   onSetImageSize,
   onBeforeVideoLoad,
@@ -154,9 +155,10 @@ export function useVideoWorkspace({
       const body = await annotationApi.trackVideo(form, videoFrames.length, promptedObjectIds.size);
       setVideoMasks(body.mask_png_base64);
       onSetInferenceMs(monotonicNow() - started);
-      if (annotationStart.current !== null) {
-        onSetAnnotationSeconds((monotonicNow() - annotationStart.current) / 1000);
-        annotationStart.current = null;
+      const elapsedSeconds = timer.elapsedSeconds();
+      if (elapsedSeconds !== null) {
+        onSetAnnotationSeconds(elapsedSeconds);
+        timer.reset();
       }
     } catch (reason: unknown) {
       onError(reason instanceof Error ? reason.message : String(reason));

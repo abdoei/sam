@@ -1,15 +1,15 @@
 import { useRef, useState } from "react";
 import { FREEHAND_SAMPLE_DISTANCE, POLYGON_CLOSE_DISTANCE } from "../constants/annotation";
 import { annotationApi } from "../services/annotationApi";
+import type { AnnotationTimer } from "./useAnnotationTimer";
 import type { OutlineRing, SavedAnnotation, Tool, TrackedObject } from "../types/annotation";
-import { monotonicNow } from "../utils/time";
 
 type Params = {
   selectedCocoImageId: number | null;
   activeTarget?: TrackedObject;
   activeTrackedObjectId: number;
   tool: Tool;
-  annotationStart: { current: number | null };
+  timer: AnnotationTimer;
   onRefreshResults: () => void;
   onError: (message: string | null) => void;
   onSetAnnotationSeconds: (seconds: number | null) => void;
@@ -21,7 +21,7 @@ export function useOutlineEditor({
   activeTarget,
   activeTrackedObjectId,
   tool,
-  annotationStart,
+  timer,
   onRefreshResults,
   onError,
   onSetAnnotationSeconds,
@@ -42,7 +42,7 @@ export function useOutlineEditor({
   function resetOutlineState() {
     clearOutlineDrawing();
     onError(null);
-    annotationStart.current = null;
+    timer.reset();
     onSetAnnotationSeconds(null);
   }
 
@@ -100,8 +100,8 @@ export function useOutlineEditor({
       onError("Select a COCO object row before scoring an outline.");
       return;
     }
-    if (annotationStart.current === null) return;
-    const elapsedSeconds = (monotonicNow() - annotationStart.current) / 1000;
+    const elapsedSeconds = timer.elapsedSeconds();
+    if (elapsedSeconds === null) return;
     setIsSavingOutline(true);
     onError(null);
     try {
@@ -116,7 +116,7 @@ export function useOutlineEditor({
       onRefreshResults();
       onSetAnnotationSeconds(elapsedSeconds);
       onMarkOutlineDone(activeTrackedObjectId, body.iou);
-      annotationStart.current = null;
+      timer.reset();
     } catch (reason: unknown) {
       onError(reason instanceof Error ? reason.message : String(reason));
     } finally {
