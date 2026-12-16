@@ -10,8 +10,6 @@ import { visibleLayers } from "./canvasLayers.mts";
 import {
   INITIAL_TRACKED_OBJECT,
   OUTLINE_TOOLS,
-  POLYGON_CLOSE_DISTANCE,
-  FREEHAND_SAMPLE_DISTANCE,
   REFERENCE_MASK_FLASH_MS,
   VIDEO_FRAME_INTERVAL_SECONDS,
 } from "./constants/annotation";
@@ -19,6 +17,7 @@ import { useCanvasRenderer } from "./hooks/useCanvasRenderer";
 import { useCocoDataset } from "./hooks/useCocoDataset";
 import { useHealthStatus } from "./hooks/useHealthStatus";
 import { useResultsManager } from "./hooks/useResultsManager";
+import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { annotationApi } from "./services/annotationApi";
 import { extractVideoFrames } from "./services/videoFrameService";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -28,7 +27,6 @@ import type {
   BoxPrompt,
   ImageSize,
   MediaMode,
-  OutlineRing,
   SavedAnnotation,
   SegmentResponse,
   Tool,
@@ -88,14 +86,7 @@ function App() {
   const [tool, setTool] = useState<Tool>("positive");
   const [annotationApproach, setAnnotationApproach] =
     useState<AnnotationApproach>("sam2");
-  /** One ring per visible piece; parts already drawn persist while a new one is started. */
-  const [outlineParts, setOutlineParts] = useState<OutlineRing[]>([]);
-  /** The ring currently being drawn, or null. */
-  const [outline, setOutline] = useState<OutlineRing | null>(null);
-  const drawingOutline = useRef(false);
-  /** Result of the most recent polygon/freehand submission. */
-  const [outlineResult, setOutlineResult] = useState<SavedAnnotation | null>(null);
-  const [isSavingOutline, setIsSavingOutline] = useState(false);
+
   const [draftBox, setDraftBox] = useState<BoxPrompt | null>(null);
   const [mask, setMask] = useState<SegmentResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,6 +139,41 @@ function App() {
     () => trackedObjects.find((object) => object.id === activeTrackedObjectId),
     [trackedObjects, activeTrackedObjectId],
   );
+
+  const {
+    outlineParts,
+    outline,
+    outlineResult,
+    isSavingOutline,
+    setOutlineParts,
+    setOutline,
+    setOutlineResult,
+    clearOutlineDrawing,
+    resetOutlineState,
+    startPolygonPoint,
+    startFreehand,
+    moveFreehand,
+    endFreehand,
+    closePolygon,
+    finishCurrentPart,
+    undoPart,
+  } = useOutlineEditor({
+    selectedCocoImageId,
+    activeTarget,
+    activeTrackedObjectId,
+    tool,
+    annotationStart,
+    onRefreshResults: refreshResults,
+    onError: setError,
+    onSetAnnotationSeconds: setAnnotationSeconds,
+    onMarkOutlineDone: (objectId, iou) => {
+      setTrackedObjects((current) =>
+        current.map((object) =>
+          object.id === objectId ? { ...object, outlineIou: iou, outlineDone: true } : object,
+        ),
+      );
+    },
+  });
   const selectedCocoImageIndex = cocoImages.findIndex(
     (image) => image.id === selectedCocoImageId,
   );
@@ -174,9 +200,7 @@ function App() {
     setActiveTrackedObjectId(object.id);
     focusTarget(object);
     flashReferenceMask(object);
-    setOutline(null);
-    setOutlineParts([]);
-    setOutlineResult(null);
+    clearOutlineDrawing();
     if (mediaMode === "image") {
       setMask(imageMasks[object.id] ?? null);
     }
@@ -679,142 +703,33 @@ function App() {
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
-  // Outline conditions: the annotator draws the boundary themselves. Polygon adds a
-  // vertex per click; freehand samples the pointer while dragging. Both feed the
-  // same submission, and the timer runs from the first press just as it does for
-  // SAM2, so the two conditions are measured identically.
+  // Outline conditions: delegated to useOutlineEditor (state + scoring). App keeps
+  // pointer-coordinate translation and annotation timer start (shared concerns).
   function handleOutlinePointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (event.button !== 0 || mediaMode !== "image") return;
     const coordinate = imageCoordinates(event);
     if (!coordinate) return;
+    startAnnotation();
     if (tool === "freehand") {
-      // Each drag is one part; parts already finished stay on screen and counted.
-      startAnnotation();
-      drawingOutline.current = true;
-      setOutline([coordinate]);
-      setOutlineResult(null);
+      startFreehand(coordinate);
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
-    // Polygon: each click appends a vertex; clicking near the first closes it and
-    // keeps it as a finished part so the next click can start another.
-    startAnnotation();
-    setOutlineResult(null);
-    setError(null);
-    setOutline((current) => {
-      const points = current ?? [];
-      if (points.length >= 3) {
-        const first = points[0];
-        if (Math.hypot(first.x - coordinate.x, first.y - coordinate.y) <= POLYGON_CLOSE_DISTANCE) {
-          return points;
-        }
-      }
-      return [...points, coordinate];
-    });
+    startPolygonPoint(coordinate);
   }
 
   function handleOutlinePointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    if (tool !== "freehand" || !drawingOutline.current) return;
     const coordinate = imageCoordinates(event);
     if (!coordinate) return;
-    setOutline((current) => {
-      if (!current?.length) return current;
-      const last = current[current.length - 1];
-      // Sample sparsely: a dense trace is slow to draw and is simplified server-side
-      // anyway, so sub-pixel steps add nothing but CPU.
-      if (Math.hypot(last.x - coordinate.x, last.y - coordinate.y) < FREEHAND_SAMPLE_DISTANCE) {
-        return current;
-      }
-      return [...current, coordinate];
-    });
+    moveFreehand(coordinate);
   }
 
   function handleOutlinePointerUp() {
-    if (tool !== "freehand" || !drawingOutline.current) return;
-    drawingOutline.current = false;
-    // A finished drag becomes a part, so the next drag adds another piece.
-    setOutline((current) => {
-      if (current && current.length >= 3) {
-        setOutlineParts((parts) => [...parts, current]);
-      }
-      return null;
-    });
-  }
-
-  /** Rings that count towards the score: finished parts plus one in progress. */
-  function outlineRings(): { x: number; y: number }[][] {
-    const rings = [...outlineParts];
-    if (outline && outline.length >= 3) rings.push(outline);
-    return rings;
-  }
-
-  function closePolygon() {
-    const rings = outlineRings();
-    if (!rings.length) {
-      setError("Draw at least one part before scoring.");
-      return;
-    }
-    void submitOutline(rings);
-  }
-
-  /** Keep the current ring as a part so another disconnected piece can be drawn. */
-  function finishCurrentPart() {
-    if (!outline || outline.length < 3) {
-      setError("A part needs at least three points.");
-      return;
-    }
-    setOutlineParts((parts) => [...parts, outline]);
-    setOutline(null);
-    setError(null);
-  }
-
-  function undoPart() {
-    setOutlineParts((parts) => parts.slice(0, -1));
+    endFreehand();
   }
 
   function clearOutline() {
-    setOutlineParts([]);
-    setOutline(null);
-    setOutlineResult(null);
-    setError(null);
-    annotationStart.current = null;
-    setAnnotationSeconds(null);
-  }
-
-  async function submitOutline(rings: { x: number; y: number }[][]) {
-    if (!rings.length) return;
-    if (selectedCocoImageId === null || activeTarget?.annId === undefined) {
-      setError("Select a COCO object row before scoring an outline.");
-      return;
-    }
-    if (annotationStart.current === null) return;
-    const elapsedSeconds = (monotonicNow() - annotationStart.current) / 1000;
-    setIsSavingOutline(true);
-    setError(null);
-    try {
-      const body = await annotationApi.savePolygonAnnotation({
-        image_id: selectedCocoImageId,
-        annotation_id: activeTarget.annId,
-        elapsed_seconds: elapsedSeconds,
-        parts: rings.map((ring) => ring.map((point) => [point.x, point.y] as [number, number])),
-        mode: tool === "freehand" ? "freehand" : "polygon",
-      });
-      setOutlineResult(body);
-      refreshResults();
-      setAnnotationSeconds(elapsedSeconds);
-      setTrackedObjects((current) =>
-        current.map((object) =>
-          object.id === activeTrackedObjectId
-            ? { ...object, outlineIou: body.iou, outlineDone: true }
-            : object,
-        ),
-      );
-      annotationStart.current = null;
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setIsSavingOutline(false);
-    }
+    resetOutlineState();
   }
 
   function handleBoxMove(event: PointerEvent<HTMLCanvasElement>) {
@@ -1307,9 +1222,7 @@ function App() {
           onNavigateCocoSample: navigateCocoSample,
           onSelectAnnotationApproach: (approach) => {
             setAnnotationApproach(approach);
-            setOutline(null);
-            setOutlineParts([]);
-            setOutlineResult(null);
+            clearOutlineDrawing();
             setTool(approach === "sam2" ? "positive" : "polygon");
           },
           onSelectImageMode: () => {
@@ -1319,17 +1232,13 @@ function App() {
           },
           onSelectTool: (nextTool) => {
             setTool(nextTool);
-            setOutline(null);
-            setOutlineParts([]);
-            setOutlineResult(null);
+            clearOutlineDrawing();
           },
           onSelectVideoMode: () => {
             setMediaMode("video");
             setAnnotationApproach("sam2");
             setTool("positive");
-            setOutline(null);
-            setOutlineParts([]);
-            setOutlineResult(null);
+            clearOutlineDrawing();
           },
           onToggleReferenceMask: () => {
             if (referenceFlashTimeout.current !== null) {
