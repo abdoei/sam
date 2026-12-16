@@ -21,6 +21,7 @@ import { useReferenceMasks } from "./hooks/useReferenceMasks";
 import { useImageSegmentation } from "./hooks/useImageSegmentation";
 import { useBoxInteraction } from "./hooks/useBoxInteraction";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
+import { useVideoPlayback } from "./hooks/useVideoPlayback";
 import { annotationApi } from "./services/annotationApi";
 import { zoomViewportFor } from "./targetZoom.mjs";
 import type {
@@ -100,6 +101,7 @@ function App() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const annotationStart = useRef<number | null>(null);
 
   const clearOutlineDrawingRef = useRef<() => void>(() => {});
@@ -153,7 +155,6 @@ function App() {
     setMask,
     setError,
   });
-  const imageRef = useRef<HTMLImageElement>(null);
   const activeImagePrompts = imagePrompts[activeTrackedObjectId] ?? createEmptyPrompt();
   const activeVideoFramePrompts = videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] ?? createEmptyPrompt();
   const activeObjectPrompts =
@@ -173,6 +174,17 @@ function App() {
     selectedCocoImageId,
     activeTargetAnnId: activeTarget?.annId,
     cocoImages,
+  });
+
+  const { seekFrame, selectSegmentStart, togglePlayback, handleTimeUpdate } = useVideoPlayback({
+    videoRef,
+    videoSegmentStart,
+    videoSegmentDuration,
+    videoFrameInterval,
+    videoFrames,
+    setCurrentVideoFrame,
+    setIsVideoPlaying,
+    onError: setError,
   });
 
   const {
@@ -833,42 +845,15 @@ function App() {
           onSampleVideoSegment: (startTime) => {
             if (videoFile) void sampleVideoSegment(videoFile, startTime);
           },
-          onSeekFrame: (frameIndex) => {
-            setCurrentVideoFrame(frameIndex);
-            if (videoRef.current) {
-              videoRef.current.currentTime = videoSegmentStart + frameIndex * videoFrameInterval;
-            }
-          },
+          onSeekFrame: seekFrame,
           onSelectVideoSegmentStart: (startTime) => {
             setSelectedVideoSegmentStart(startTime);
-            videoRef.current?.pause();
-            setIsVideoPlaying(false);
-            if (videoRef.current) videoRef.current.currentTime = startTime;
+            selectSegmentStart(startTime);
           },
-          onToggleVideoPlayback: () => {
-            const player = videoRef.current;
-            if (!player) return;
-            if (player.paused) {
-              player.play().then(() => setIsVideoPlaying(true)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-            } else {
-              player.pause();
-              setIsVideoPlaying(false);
-            }
-          },
+          onToggleVideoPlayback: togglePlayback,
           onVideoChange: (event) => void handleVideoChange(event),
           onVideoEnded: () => setIsVideoPlaying(false),
-          onVideoTimeUpdate: (time, paused) => {
-            const segmentEnd = videoSegmentStart + videoSegmentDuration;
-            if (time >= segmentEnd && !paused) {
-              if (videoRef.current) {
-                videoRef.current.pause();
-                videoRef.current.currentTime = Math.max(videoSegmentStart, segmentEnd - 0.01);
-              }
-              setIsVideoPlaying(false);
-            }
-            const frameIndex = Math.min(videoFrames.length - 1, Math.round(Math.max(0, time - videoSegmentStart) / videoFrameInterval));
-            if (frameIndex >= 0) setCurrentVideoFrame(frameIndex);
-          },
+          onVideoTimeUpdate: handleTimeUpdate,
           selectedVideoSegmentStart,
           tool,
           videoDuration,
