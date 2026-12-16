@@ -18,6 +18,7 @@ import { useCocoDataset } from "./hooks/useCocoDataset";
 import { useHealthStatus } from "./hooks/useHealthStatus";
 import { useResultsManager } from "./hooks/useResultsManager";
 import { useOutlineEditor } from "./hooks/useOutlineEditor";
+import { usePromptEditing } from "./hooks/usePromptEditing";
 import { annotationApi } from "./services/annotationApi";
 import { extractVideoFrames } from "./services/videoFrameService";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -120,6 +121,18 @@ function App() {
     refreshResults,
     downloadResults,
   } = useResultsManager();
+
+  const { addImagePoint, addVideoPoint, setImageBox, setVideoBox, removeVideoPoint, removeVideoBox } = usePromptEditing({
+    mediaMode,
+    activeTrackedObjectId,
+    currentVideoFrame,
+    setVideoPrompts,
+    setImagePrompts,
+    setImageMasks,
+    setVideoMasks,
+    setMask,
+    setError,
+  });
   const imageRef = useRef<HTMLImageElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -640,46 +653,11 @@ function App() {
     if (mediaMode === "video") {
       videoRef.current?.pause();
       setIsVideoPlaying(false);
-      setVideoPrompts((current) => {
-        const prompt = current[activeTrackedObjectId]?.[currentVideoFrame] ?? {
-          points: [],
-          box: null,
-        };
-        return {
-          ...current,
-          [activeTrackedObjectId]: {
-            ...current[activeTrackedObjectId],
-            [currentVideoFrame]: {
-            ...prompt,
-            points: [
-              ...prompt.points,
-              { ...coordinate, label: tool === "positive" ? 1 : 0 },
-            ],
-            },
-          },
-        };
-      });
-      setVideoMasks({});
-      setError(null);
+      addVideoPoint(coordinate, tool === "positive" ? 1 : 0);
       return;
     }
-    setImagePrompts((current) => {
-      const prompt = current[activeTrackedObjectId] ?? { points: [], box: null };
-      return {
-        ...current,
-        [activeTrackedObjectId]: {
-          ...prompt,
-          points: [
-            ...prompt.points,
-            { ...coordinate, label: tool === "positive" ? 1 : 0 },
-          ],
-        },
-      };
-    });
-    setImageMasks({});
-    setMask(null);
+    addImagePoint(coordinate, tool === "positive" ? 1 : 0);
     setSavedAnnotation(null);
-    setError(null);
     // Highlight the point just placed so the new row in the list is identifiable.
     setHighlightedPoint(imagePrompts[activeTrackedObjectId]?.points.length ?? 0);
   }
@@ -758,34 +736,11 @@ function App() {
     };
     if (nextBox.x1 - nextBox.x0 < 3 || nextBox.y1 - nextBox.y0 < 3) return;
     if (mediaMode === "video") {
-      setVideoPrompts((current) => ({
-        ...current,
-        [activeTrackedObjectId]: {
-          ...current[activeTrackedObjectId],
-          [currentVideoFrame]: {
-            ...(current[activeTrackedObjectId]?.[currentVideoFrame] ?? {
-              points: [],
-              box: null,
-            }),
-            box: nextBox,
-          },
-        },
-      }));
-      setVideoMasks({});
-      setError(null);
+      setVideoBox(nextBox);
       return;
     }
-    setImagePrompts((current) => ({
-      ...current,
-      [activeTrackedObjectId]: {
-        ...(current[activeTrackedObjectId] ?? { points: [], box: null }),
-        box: nextBox,
-      },
-    }));
-    setImageMasks({});
-    setMask(null);
+    setImageBox(nextBox);
     setSavedAnnotation(null);
-    setError(null);
   }
 
   function addTrackedObject() {
@@ -836,76 +791,7 @@ function App() {
     setError(null);
   }
 
-  function removeVideoPoint(pointIndex: number) {
-    if (mediaMode === "image") {
-      setImagePrompts((current) => {
-        const prompt = current[activeTrackedObjectId];
-        if (!prompt) return current;
-        const points = prompt.points.filter((_, index) => index !== pointIndex);
-        const nextPrompts = { ...current };
-        if (!points.length && !prompt.box) {
-          delete nextPrompts[activeTrackedObjectId];
-        } else {
-          nextPrompts[activeTrackedObjectId] = { ...prompt, points };
-        }
-        return nextPrompts;
-      });
-      setImageMasks({});
-      setMask(null);
-      return;
-    }
-    setVideoPrompts((current) => {
-      const framePrompts = current[activeTrackedObjectId]?.[currentVideoFrame];
-      if (!framePrompts) return current;
-      const points = framePrompts.points.filter((_, index) => index !== pointIndex);
-      const nextFramePrompts = { ...framePrompts, points };
-      const nextObjectPrompts = { ...current[activeTrackedObjectId] };
-      if (!points.length && !nextFramePrompts.box) {
-        delete nextObjectPrompts[currentVideoFrame];
-      } else {
-        nextObjectPrompts[currentVideoFrame] = nextFramePrompts;
-      }
-      return {
-        ...current,
-        [activeTrackedObjectId]: nextObjectPrompts,
-      };
-    });
-    setVideoMasks({});
-  }
 
-  function removeVideoBox() {
-    if (mediaMode === "image") {
-      setImagePrompts((current) => {
-        const prompt = current[activeTrackedObjectId];
-        if (!prompt) return current;
-        const nextPrompts = { ...current };
-        if (!prompt.points.length) {
-          delete nextPrompts[activeTrackedObjectId];
-        } else {
-          nextPrompts[activeTrackedObjectId] = { ...prompt, box: null };
-        }
-        return nextPrompts;
-      });
-      setImageMasks({});
-      setMask(null);
-      return;
-    }
-    setVideoPrompts((current) => {
-      const framePrompts = current[activeTrackedObjectId]?.[currentVideoFrame];
-      if (!framePrompts) return current;
-      const nextObjectPrompts = { ...current[activeTrackedObjectId] };
-      if (!framePrompts.points.length) {
-        delete nextObjectPrompts[currentVideoFrame];
-      } else {
-        nextObjectPrompts[currentVideoFrame] = { ...framePrompts, box: null };
-      }
-      return {
-        ...current,
-        [activeTrackedObjectId]: nextObjectPrompts,
-      };
-    });
-    setVideoMasks({});
-  }
 
   function clearPrompts() {
     boxStart.current = null;
