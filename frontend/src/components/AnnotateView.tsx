@@ -1,4 +1,3 @@
-import type { ComponentProps } from "react";
 import type { AnnotateActions, AnnotateState } from "../context/AnnotateContext";
 import { AnnotateProvider } from "../context/AnnotateContext";
 import { AnnotateIntro } from "./AnnotateIntro";
@@ -12,7 +11,6 @@ type Props = {
   config?: string;
   state: AnnotateState;
   actions: AnnotateActions;
-  sidebar: ComponentProps<typeof PromptSidebar>;
 };
 
 export function AnnotateView({
@@ -21,7 +19,6 @@ export function AnnotateView({
   config,
   state,
   actions,
-  sidebar,
 }: Props) {
   return (
     <AnnotateProvider value={{ state, actions }}>
@@ -32,7 +29,7 @@ export function AnnotateView({
             <CanvasToolbar />
             <AnnotationStage />
           </section>
-          <PromptSidebar {...sidebar} />
+          <PromptSidebar />
         </div>
         <footer className="page-footer">
           <span>Local inference · Images are processed on this machine</span>

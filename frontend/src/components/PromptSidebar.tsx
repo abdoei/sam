@@ -1,72 +1,8 @@
 import { OUTLINE_TOOLS } from "../constants/annotation";
-import type {
-  AnnotationApproach,
-  HealthResponse,
-  MediaMode,
-  OutlineRing,
-  SavedAnnotation,
-  SegmentResponse,
-  Tool,
-  TrackedObject,
-  VideoFramePrompts,
-} from "../types/annotation";
+import { useAnnotate } from "../context/AnnotateContext";
 
-type Props = {
-  activeObjectPrompts: VideoFramePrompts;
-  activeTarget?: TrackedObject;
-  activeTrackedObjectId: number;
-  annotationApproach: AnnotationApproach;
-  annotationId: string;
-  annotationProgress: { total: number; samDone: number; outlineDone: number } | null;
-  annotationSeconds: number | null;
-  canRun: boolean;
-  currentVideoFrame: number;
-  datasetError: string | null;
-  error: string | null;
-  health: HealthResponse | null;
-  healthError: string | null;
-  highlightedPoint: number | null;
-  imageMasks: Record<number, SegmentResponse>;
-  imagePrompts: Record<number, VideoFramePrompts>;
-  inferenceMs: number | null;
-  inferenceRuns: number;
-  isLoadingCocoImage: boolean;
-  isPreparingVideo: boolean;
-  isRunning: boolean;
-  isSavingAnnotation: boolean;
-  isSavingOutline: boolean;
-  layers: { outline: boolean; promptChips: boolean };
-  mask: SegmentResponse | null;
-  mediaMode: MediaMode;
-  onAcceptAnnotation: () => void;
-  onAddTrackedObject: () => void;
-  onAnnotationIdChange: (value: string) => void;
-  onClearObjectWork: (objectId: number) => void;
-  onClearOutline: () => void;
-  onClosePolygon: () => void;
-  onDownloadVideoMasks: () => void;
-  onFinishCurrentPart: () => void;
-  onRemoveTrackedObject: (objectId: number) => void;
-  onRemoveVideoBox: () => void;
-  onRemoveVideoPoint: (index: number) => void;
-  onRunSegmentation: () => void;
-  onSelectObject: (object: TrackedObject) => void;
-  onSetHighlightedPoint: (index: number | null) => void;
-  onUndoPart: () => void;
-  outline: OutlineRing | null;
-  outlineParts: OutlineRing[];
-  outlineResult: SavedAnnotation | null;
-  savedAnnotation: SavedAnnotation | null;
-  selectedCocoImageId: number | null;
-  tool: Tool;
-  totalInferenceMs: number;
-  trackedObjects: TrackedObject[];
-  videoFrames: Blob[];
-  videoMasks: Record<string, Array<string | null>>;
-  videoPrompts: Record<number, Record<number, VideoFramePrompts>>;
-};
-
-export function PromptSidebar(props: Props) {
+export function PromptSidebar() {
+  const { state, actions } = useAnnotate();
   const {
     activeObjectPrompts,
     activeTarget,
@@ -94,6 +30,19 @@ export function PromptSidebar(props: Props) {
     layers,
     mask,
     mediaMode,
+    outline,
+    outlineParts,
+    outlineResult,
+    savedAnnotation,
+    selectedCocoImageId,
+    tool,
+    totalInferenceMs,
+    trackedObjects,
+    videoFrames,
+    videoMasks,
+    videoPrompts,
+  } = state;
+  const {
     onAcceptAnnotation,
     onAddTrackedObject,
     onAnnotationIdChange,
@@ -109,18 +58,7 @@ export function PromptSidebar(props: Props) {
     onSelectObject,
     onSetHighlightedPoint,
     onUndoPart,
-    outline,
-    outlineParts,
-    outlineResult,
-    savedAnnotation,
-    selectedCocoImageId,
-    tool,
-    totalInferenceMs,
-    trackedObjects,
-    videoFrames,
-    videoMasks,
-    videoPrompts,
-  } = props;
+  } = actions;
 
   return (
         <aside className="side-panel">
