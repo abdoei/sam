@@ -19,13 +19,13 @@ import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { usePromptEditing } from "./hooks/usePromptEditing";
 import { useReferenceMasks } from "./hooks/useReferenceMasks";
 import { useImageSegmentation } from "./hooks/useImageSegmentation";
+import { useBoxInteraction } from "./hooks/useBoxInteraction";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
 import { annotationApi } from "./services/annotationApi";
 import { zoomViewportFor } from "./targetZoom.mjs";
 import type {
   AnnotationApproach,
   AppPage,
-  BoxPrompt,
   ImageSize,
   MediaMode,
   SavedAnnotation,
@@ -66,7 +66,6 @@ function App() {
   const [annotationApproach, setAnnotationApproach] =
     useState<AnnotationApproach>("sam2");
 
-  const [draftBox, setDraftBox] = useState<BoxPrompt | null>(null);
   const [mask, setMask] = useState<SegmentResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedAnnotation, setSavedAnnotation] =
@@ -101,7 +100,6 @@ function App() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const boxStart = useRef<{ x: number; y: number } | null>(null);
   const annotationStart = useRef<number | null>(null);
 
   const clearOutlineDrawingRef = useRef<() => void>(() => {});
@@ -170,7 +168,7 @@ function App() {
     [trackedObjects, activeTrackedObjectId],
   );
 
-  const { showReferenceMask, setShowReferenceMask, referenceMaskBase64, flashReferenceMask, toggleReferenceMask } = useReferenceMasks({
+  const { showReferenceMask, referenceMaskBase64, flashReferenceMask, toggleReferenceMask } = useReferenceMasks({
     mediaMode,
     selectedCocoImageId,
     activeTargetAnnId: activeTarget?.annId,
@@ -279,6 +277,29 @@ function App() {
     }
   }, [imageSize, mediaMode, videoUrl, viewport]);
 
+  function startAnnotation() {
+    if (annotationStart.current === null)
+      annotationStart.current = monotonicNow();
+    setAnnotationSeconds(null);
+  }
+
+  const box = useBoxInteraction({
+    canvasRef,
+    imageSize,
+    viewport,
+    mediaMode,
+    tool,
+    videoRef,
+    onPauseVideo: () => setIsVideoPlaying(false),
+    onStartAnnotation: startAnnotation,
+    onVideoBox: setVideoBox,
+    onImageBox: (nextBox) => {
+      setImageBox(nextBox);
+      setSavedAnnotation(null);
+    },
+  });
+  const { draftBox, imageCoordinates, handleBoxStart, handleBoxMove, handleBoxEnd, resetBox } = box;
+
   useCanvasRenderer({
     canvasRef,
     imageSize,
@@ -302,33 +323,7 @@ function App() {
     onError: setCanvasError,
   });
 
-  function imageCoordinates(event: { clientX: number; clientY: number }) {
-    const canvas = canvasRef.current;
-    if (!canvas || !imageSize) return null;
-    const bounds = canvas.getBoundingClientRect();
-    // The canvas shows either the whole image or the viewport region of it, so
-    // pointer positions scale by whichever region is visible.
-    const visibleWidth = viewport?.width ?? imageSize.width;
-    const visibleHeight = viewport?.height ?? imageSize.height;
-    const originX = viewport?.x ?? 0;
-    const originY = viewport?.y ?? 0;
-    return {
-      x: Math.max(
-        0,
-        Math.min(
-          imageSize.width - 1,
-          ((event.clientX - bounds.left) * visibleWidth) / bounds.width + originX,
-        ),
-      ),
-      y: Math.max(
-        0,
-        Math.min(
-          imageSize.height - 1,
-          ((event.clientY - bounds.top) * visibleHeight) / bounds.height + originY,
-        ),
-      ),
-    };
-  }
+
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const nextFile = event.currentTarget.files?.[0] ?? null;
@@ -345,8 +340,7 @@ function App() {
     setVideoMasks({});
     setTrackedObjects([INITIAL_TRACKED_OBJECT]);
     setActiveTrackedObjectId(INITIAL_TRACKED_OBJECT.id);
-    setDraftBox(null);
-    boxStart.current = null;
+    resetBox();
     setError(null);
     setInferenceMs(null);
     setTotalInferenceMs(0);
@@ -362,7 +356,6 @@ function App() {
     setIsLoadingCocoImage(true);
     setDatasetError(null);
     setViewport(null);
-    setShowReferenceMask(false);
     try {
       const nextFile = await annotationApi.getCocoImageFile(imageId, record.file_name);
       setFile(nextFile);
@@ -379,8 +372,7 @@ function App() {
       setImageMasks({});
       setVideoPrompts({});
       setVideoMasks({});
-      setDraftBox(null);
-      boxStart.current = null;
+      resetBox();
       setMask(null);
       setError(null);
       setInferenceMs(null);
@@ -421,11 +413,7 @@ function App() {
     void loadCocoImage(imageId);
   }
 
-  function startAnnotation() {
-    if (annotationStart.current === null)
-      annotationStart.current = monotonicNow();
-    setAnnotationSeconds(null);
-  }
+
 
 
 
@@ -503,24 +491,7 @@ function App() {
     setHighlightedPoint(imagePrompts[activeTrackedObjectId]?.points.length ?? 0);
   }
 
-  function handleBoxStart(event: PointerEvent<HTMLCanvasElement>) {
-    if (tool !== "box") return;
-    const coordinate = imageCoordinates(event);
-    if (!coordinate) return;
-    if (mediaMode === "video") {
-      videoRef.current?.pause();
-      setIsVideoPlaying(false);
-    }
-    startAnnotation();
-    boxStart.current = coordinate;
-    setDraftBox({
-      x0: coordinate.x,
-      y0: coordinate.y,
-      x1: coordinate.x,
-      y1: coordinate.y,
-    });
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
+
 
   // Outline conditions: delegated to useOutlineEditor (state + scoring). App keeps
   // pointer-coordinate translation and annotation timer start (shared concerns).
@@ -551,38 +522,7 @@ function App() {
     resetOutlineState();
   }
 
-  function handleBoxMove(event: PointerEvent<HTMLCanvasElement>) {
-    const start = boxStart.current;
-    const coordinate = imageCoordinates(event);
-    if (!start || !coordinate) return;
-    setDraftBox({
-      x0: Math.min(start.x, coordinate.x),
-      y0: Math.min(start.y, coordinate.y),
-      x1: Math.max(start.x, coordinate.x),
-      y1: Math.max(start.y, coordinate.y),
-    });
-  }
 
-  function handleBoxEnd(event: PointerEvent<HTMLCanvasElement>) {
-    const start = boxStart.current;
-    const coordinate = imageCoordinates(event);
-    if (!start || !coordinate) return;
-    boxStart.current = null;
-    setDraftBox(null);
-    const nextBox = {
-      x0: Math.min(start.x, coordinate.x),
-      y0: Math.min(start.y, coordinate.y),
-      x1: Math.max(start.x, coordinate.x),
-      y1: Math.max(start.y, coordinate.y),
-    };
-    if (nextBox.x1 - nextBox.x0 < 3 || nextBox.y1 - nextBox.y0 < 3) return;
-    if (mediaMode === "video") {
-      setVideoBox(nextBox);
-      return;
-    }
-    setImageBox(nextBox);
-    setSavedAnnotation(null);
-  }
 
   function addTrackedObject() {
     if (trackedObjects.length >= 20) {
@@ -635,8 +575,7 @@ function App() {
 
 
   function clearPrompts() {
-    boxStart.current = null;
-    setDraftBox(null);
+    resetBox();
     if (mediaMode === "video") {
       setVideoPrompts((current) => {
         const next = { ...current };
