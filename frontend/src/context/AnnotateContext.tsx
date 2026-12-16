@@ -70,13 +70,11 @@ export type AnnotateState = {
   trackedObjects: TrackedObject[];
   videoDuration: number | null;
   videoFile: File | null;
-  videoFrameInterval: number;
   videoFrames: Blob[];
   videoMasks: Record<string, Array<string | null>>;
   videoPrompts: Record<number, Record<number, VideoFramePrompts>>;
   videoRef: RefObject<HTMLVideoElement | null>;
   selectedVideoSegmentStart: number;
-  videoSegmentDuration: number;
   videoSegmentStart: number;
   videoUrl: string | null;
   viewport: Viewport | null;

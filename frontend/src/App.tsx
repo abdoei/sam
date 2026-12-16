@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, FormEvent, PointerEvent } from "react";
+import type { PointerEvent } from "react";
 import "./App.css";
 import { AboutPage } from "./components/AboutPage";
 import { TopBar } from "./components/TopBar";
@@ -24,7 +24,8 @@ import { useBoxInteraction } from "./hooks/useBoxInteraction";
 import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
 import { useVideoPlayback } from "./hooks/useVideoPlayback";
 import { useObjectLifecycle } from "./hooks/useObjectLifecycle";
-import { annotationApi } from "./services/annotationApi";
+import { useMediaSelection } from "./hooks/useMediaSelection";
+import { useSavedResultsRestore } from "./hooks/useSavedResultsRestore";
 import { zoomViewportFor } from "./targetZoom.mjs";
 import type {
   AnnotationApproach,
@@ -38,7 +39,7 @@ import type {
   VideoFramePrompts,
   Viewport,
 } from "./types/annotation";
-import { createEmptyPrompt, objectsFromAnnotations } from "./utils/objects";
+import { createEmptyPrompt } from "./utils/objects";
 
 function App() {
   const [file, setFile] = useState<File | null>(null);
@@ -337,146 +338,43 @@ function App() {
 
 
 
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const nextFile = event.currentTarget.files?.[0] ?? null;
-    setFile(nextFile);
-    setSelectedCocoImageId(null);
-    setAnnotationId("");
-    setViewport(null);
-    setImageUrl(nextFile ? URL.createObjectURL(nextFile) : null);
-    setImageSize(null);
-    setMask(null);
-    setImagePrompts({});
-    setImageMasks({});
-    setVideoPrompts({});
-    setVideoMasks({});
-    setTrackedObjects([INITIAL_TRACKED_OBJECT]);
-    setActiveTrackedObjectId(INITIAL_TRACKED_OBJECT.id);
-    resetBox();
-    setError(null);
-    setInferenceMs(null);
-    setTotalInferenceMs(0);
-    setInferenceRuns(0);
-    setAnnotationSeconds(null);
-    setSavedAnnotation(null);
-    timer.reset();
-  }
+  const { handleFileChange, loadCocoImage, navigateCocoSample, jumpToImageId } = useMediaSelection({
+    cocoImages,
+    isLoadingCocoImage,
+    jumpImageId,
+    selectedCocoImageIndex,
+    timer,
+    resetBox,
+    setActiveTrackedObjectId,
+    setAnnotationId,
+    setAnnotationSeconds,
+    setDatasetError,
+    setError,
+    setFile,
+    setImageMasks,
+    setImagePrompts,
+    setImageSize,
+    setImageUrl,
+    setInferenceMs,
+    setInferenceRuns,
+    setIsLoadingCocoImage,
+    setJumpImageId,
+    setMask,
+    setSavedAnnotation,
+    setSelectedCocoImageId,
+    setTotalInferenceMs,
+    setTrackedObjects,
+    setVideoMasks,
+    setVideoPrompts,
+    setViewport,
+  });
 
-  async function loadCocoImage(imageId: number) {
-    const record = cocoImages.find((image) => image.id === imageId);
-    if (!record) return;
-    setIsLoadingCocoImage(true);
-    setDatasetError(null);
-    setViewport(null);
-    try {
-      const nextFile = await annotationApi.getCocoImageFile(imageId, record.file_name);
-      setFile(nextFile);
-      setSelectedCocoImageId(imageId);
-      const seededObjects = objectsFromAnnotations(record.annotations);
-      setTrackedObjects(
-        seededObjects.length ? seededObjects : [INITIAL_TRACKED_OBJECT],
-      );
-      setActiveTrackedObjectId(seededObjects[0]?.id ?? INITIAL_TRACKED_OBJECT.id);
-      setAnnotationId(record.annotations[0]?.id.toString() ?? "");
-      setImageUrl(URL.createObjectURL(nextFile));
-      setImageSize(null);
-      setImagePrompts({});
-      setImageMasks({});
-      setVideoPrompts({});
-      setVideoMasks({});
-      resetBox();
-      setMask(null);
-      setError(null);
-      setInferenceMs(null);
-    setTotalInferenceMs(0);
-    setInferenceRuns(0);
-      setAnnotationSeconds(null);
-      setSavedAnnotation(null);
-      timer.reset();
-    } catch (reason: unknown) {
-      setDatasetError(
-        reason instanceof Error ? reason.message : String(reason),
-      );
-    } finally {
-      setIsLoadingCocoImage(false);
-    }
-  }
-
-  function navigateCocoSample(offset: -1 | 1) {
-    if (isLoadingCocoImage) return;
-    const image = cocoImages[selectedCocoImageIndex + offset];
-    if (image) void loadCocoImage(image.id);
-  }
-
-  function jumpToImageId(event: FormEvent) {
-    event.preventDefault();
-    const typed = jumpImageId.trim();
-    if (!typed) return;
-    const imageId = Number(typed);
-    if (!Number.isInteger(imageId) || imageId <= 0) {
-      setError(`“${typed}” is not an image id. Enter a number, for example 33114.`);
-      return;
-    }
-    if (!cocoImages.some((image) => image.id === imageId)) {
-      setError(`Image ${imageId} is not in the COCO subset.`);
-      return;
-    }
-    setJumpImageId("");
-    void loadCocoImage(imageId);
-  }
-
-
-
-
-
-  // Restore completion state from saved results so previously annotated objects
-  // are marked done when an image is opened (prevents repeating work).
-  useEffect(() => {
-    if (mediaMode !== "image" || selectedCocoImageId === null) return;
-    const samDone = new Set<number>();
-    const outlineDone = new Set<number>();
-    const samIou = new Map<number, number>();
-    const outlineIou = new Map<number, number>();
-    for (const entry of results?.methods ?? []) {
-      for (const row of entry.results) {
-        if (row.image_id !== selectedCocoImageId) continue;
-        if (entry.method === "sam2") {
-          samDone.add(row.ann_id);
-          samIou.set(row.ann_id, row.iou);
-        }
-        if (entry.method === "polygon") {
-          outlineDone.add(row.ann_id);
-          outlineIou.set(row.ann_id, row.iou);
-        }
-      }
-    }
-    setTrackedObjects((current) =>
-      current.map((object) => {
-        if (object.annId === undefined) return object;
-        const nextSamDone = samDone.has(object.annId);
-        const nextOutlineDone = outlineDone.has(object.annId);
-        const nextSamIou = samIou.get(object.annId);
-        const nextOutlineIou = outlineIou.get(object.annId);
-        if (
-          object.samDone === nextSamDone &&
-          object.outlineDone === nextOutlineDone &&
-          object.samIou === nextSamIou &&
-          object.outlineIou === nextOutlineIou
-        ) {
-          return object;
-        }
-        return {
-          ...object,
-          samDone: nextSamDone,
-          outlineDone: nextOutlineDone,
-          samIou: nextSamIou,
-          outlineIou: nextOutlineIou,
-        };
-      }),
-    );
-  }, [mediaMode, results, selectedCocoImageId]);
-
-
+  useSavedResultsRestore({
+    mediaMode,
+    results,
+    selectedCocoImageId,
+    setTrackedObjects,
+  });
 
   function handleCanvasPointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (OUTLINE_TOOLS.has(tool)) {
@@ -702,13 +600,11 @@ function App() {
           trackedObjects,
           videoDuration,
           videoFile,
-          videoFrameInterval,
           videoFrames,
           videoMasks,
           videoPrompts,
           videoRef,
           selectedVideoSegmentStart,
-          videoSegmentDuration,
           videoSegmentStart,
           videoUrl,
           viewport,
