@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type {
   ChangeEvent,
+  Context,
   FormEvent,
   PointerEvent,
   ReactNode,
@@ -122,27 +123,213 @@ export type AnnotateActions = {
   onVideoTimeUpdate: (time: number, paused: boolean) => void;
 };
 
-export type AnnotateContextValue = {
-  state: AnnotateState;
-  actions: AnnotateActions;
+const toolbarStateKeys = [
+  "activeTrackedObjectId",
+  "annotationApproach",
+  "cocoImages",
+  "currentVideoFrame",
+  "imageMasks",
+  "imagePrompts",
+  "isLoadingCocoImage",
+  "isPreparingVideo",
+  "isRunning",
+  "jumpImageId",
+  "layers",
+  "mask",
+  "mediaMode",
+  "outline",
+  "outlineParts",
+  "outlineResult",
+  "selectedCocoImageId",
+  "selectedCocoImageIndex",
+  "showReferenceMask",
+  "tool",
+  "videoFile",
+  "videoMasks",
+  "videoPrompts",
+  "viewport",
+] as const;
+
+const toolbarActionKeys = [
+  "onClearActiveCondition",
+  "onFitImage",
+  "onJumpImageIdChange",
+  "onJumpToImageId",
+  "onLoadCocoImage",
+  "onNavigateCocoSample",
+  "onSelectAnnotationApproach",
+  "onSelectImageMode",
+  "onSelectTool",
+  "onSelectVideoMode",
+  "onToggleReferenceMask",
+  "onVideoChange",
+] as const;
+
+const stageStateKeys = [
+  "canvasRef",
+  "currentVideoFrame",
+  "file",
+  "imageRef",
+  "imageSize",
+  "imageUrl",
+  "isPreparingVideo",
+  "isRunning",
+  "isVideoPlaying",
+  "mediaMode",
+  "selectedVideoSegmentStart",
+  "tool",
+  "videoDuration",
+  "videoFile",
+  "videoFrames",
+  "videoRef",
+  "videoSegmentStart",
+  "videoUrl",
+  "viewport",
+] as const;
+
+const stageActionKeys = [
+  "onCanvasPointerDown",
+  "onCanvasPointerMove",
+  "onCanvasPointerUp",
+  "onFileChange",
+  "onImageLoad",
+  "onSampleVideoSegment",
+  "onSeekFrame",
+  "onSelectVideoSegmentStart",
+  "onToggleVideoPlayback",
+  "onVideoChange",
+  "onVideoEnded",
+  "onVideoTimeUpdate",
+] as const;
+
+const sidebarStateKeys = [
+  "activeObjectPrompts",
+  "activeTarget",
+  "activeTrackedObjectId",
+  "annotationApproach",
+  "annotationId",
+  "annotationProgress",
+  "annotationSeconds",
+  "canRun",
+  "currentVideoFrame",
+  "datasetError",
+  "error",
+  "health",
+  "healthError",
+  "highlightedPoint",
+  "imageMasks",
+  "imagePrompts",
+  "inferenceMs",
+  "inferenceRuns",
+  "isLoadingCocoImage",
+  "isPreparingVideo",
+  "isRunning",
+  "isSavingAnnotation",
+  "isSavingOutline",
+  "layers",
+  "mask",
+  "mediaMode",
+  "outline",
+  "outlineParts",
+  "outlineResult",
+  "savedAnnotation",
+  "selectedCocoImageId",
+  "tool",
+  "totalInferenceMs",
+  "trackedObjects",
+  "videoFrames",
+  "videoMasks",
+  "videoPrompts",
+] as const;
+
+const sidebarActionKeys = [
+  "onAcceptAnnotation",
+  "onAddTrackedObject",
+  "onAnnotationIdChange",
+  "onClearObjectWork",
+  "onClearOutline",
+  "onClosePolygon",
+  "onDownloadVideoMasks",
+  "onFinishCurrentPart",
+  "onRemoveTrackedObject",
+  "onRemoveVideoBox",
+  "onRemoveVideoPoint",
+  "onRunSegmentation",
+  "onSelectObject",
+  "onSetHighlightedPoint",
+  "onUndoPart",
+] as const;
+
+type ToolbarContextValue = {
+  state: Pick<AnnotateState, (typeof toolbarStateKeys)[number]>;
+  actions: Pick<AnnotateActions, (typeof toolbarActionKeys)[number]>;
 };
 
-const AnnotateContext = createContext<AnnotateContextValue | null>(null);
+type StageContextValue = {
+  state: Pick<AnnotateState, (typeof stageStateKeys)[number]>;
+  actions: Pick<AnnotateActions, (typeof stageActionKeys)[number]>;
+};
 
-export function AnnotateProvider({
-  value,
-  children,
-}: {
-  value: AnnotateContextValue;
-  children: ReactNode;
-}) {
-  return <AnnotateContext.Provider value={value}>{children}</AnnotateContext.Provider>;
+type SidebarContextValue = {
+  state: Pick<AnnotateState, (typeof sidebarStateKeys)[number]>;
+  actions: Pick<AnnotateActions, (typeof sidebarActionKeys)[number]>;
+};
+
+const ToolbarContext = createContext<ToolbarContextValue | null>(null);
+const StageContext = createContext<StageContextValue | null>(null);
+const SidebarContext = createContext<SidebarContextValue | null>(null);
+
+function pick<T, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+  const result = {} as Pick<T, K>;
+  for (const key of keys) result[key] = source[key];
+  return result;
 }
 
-export function useAnnotate(): AnnotateContextValue {
-  const value = useContext(AnnotateContext);
-  if (!value) {
-    throw new Error("useAnnotate must be used inside AnnotateProvider");
-  }
+export function AnnotateProvider({
+  state,
+  actions,
+  children,
+}: {
+  state: AnnotateState;
+  actions: AnnotateActions;
+  children: ReactNode;
+}) {
+  const toolbar: ToolbarContextValue = {
+    state: pick(state, toolbarStateKeys),
+    actions: pick(actions, toolbarActionKeys),
+  };
+  const stage: StageContextValue = {
+    state: pick(state, stageStateKeys),
+    actions: pick(actions, stageActionKeys),
+  };
+  const sidebar: SidebarContextValue = {
+    state: pick(state, sidebarStateKeys),
+    actions: pick(actions, sidebarActionKeys),
+  };
+
+  return (
+    <ToolbarContext.Provider value={toolbar}>
+      <StageContext.Provider value={stage}>
+        <SidebarContext.Provider value={sidebar}>{children}</SidebarContext.Provider>
+      </StageContext.Provider>
+    </ToolbarContext.Provider>
+  );
+}
+
+function useContextValue<T>(context: Context<T | null>, name: string): T {
+  const value = useContext(context);
+  if (!value) throw new Error(`${name} must be used inside AnnotateProvider`);
   return value;
+}
+
+export function useToolbarContext() {
+  return useContextValue(ToolbarContext, "useToolbarContext");
+}
+
+export function useStageContext() {
+  return useContextValue(StageContext, "useStageContext");
+}
+
+export function useSidebarContext() {
+  return useContextValue(SidebarContext, "useSidebarContext");
 }

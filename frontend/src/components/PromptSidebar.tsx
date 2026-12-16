@@ -1,8 +1,8 @@
 import { OUTLINE_TOOLS } from "../constants/annotation";
-import { useAnnotate } from "../context/AnnotateContext";
+import { useSidebarContext } from "../context/AnnotateContext";
 
 export function PromptSidebar() {
-  const { state, actions } = useAnnotate();
+  const { state, actions } = useSidebarContext();
   const {
     activeObjectPrompts,
     activeTarget,

@@ -1,8 +1,8 @@
 import { MAX_VIDEO_DURATION_SECONDS } from "../constants/annotation";
-import { useAnnotate } from "../context/AnnotateContext";
+import { useStageContext } from "../context/AnnotateContext";
 
 export function AnnotationStage() {
-  const { state, actions } = useAnnotate();
+  const { state, actions } = useStageContext();
   const {
     canvasRef,
     currentVideoFrame,

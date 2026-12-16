@@ -1,8 +1,8 @@
 import { TOOL_ICONS, TOOL_LABELS, TOOLS_BY_APPROACH } from "../constants/annotation";
-import { useAnnotate } from "../context/AnnotateContext";
+import { useToolbarContext } from "../context/AnnotateContext";
 
 export function CanvasToolbar() {
-  const { state, actions } = useAnnotate();
+  const { state, actions } = useToolbarContext();
   const {
     activeTrackedObjectId,
     annotationApproach,

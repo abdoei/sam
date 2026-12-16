@@ -21,7 +21,7 @@ export function AnnotateView({
   actions,
 }: Props) {
   return (
-    <AnnotateProvider value={{ state, actions }}>
+    <AnnotateProvider state={state} actions={actions}>
       <div className="annotator-view" hidden={hidden}>
         <AnnotateIntro />
         <div className="workspace">
