@@ -3,7 +3,7 @@ import type { ChangeEvent, FormEvent, PointerEvent } from "react";
 import "./App.css";
 import { AboutPage } from "./components/AboutPage";
 import { TopBar } from "./components/TopBar";
-import { ResultsPage, type ResultRow, type ResultsResponse } from "./ResultsPage";
+import { ResultsPage } from "./ResultsPage";
 import { SavedMaskPreview } from "./SavedMaskPreview";
 import { visibleLayers } from "./canvasLayers.mts";
 import {
@@ -19,6 +19,9 @@ import {
   VIDEO_FRAME_INTERVAL_SECONDS,
 } from "./constants/annotation";
 import { useCanvasRenderer } from "./hooks/useCanvasRenderer";
+import { useCocoDataset } from "./hooks/useCocoDataset";
+import { useHealthStatus } from "./hooks/useHealthStatus";
+import { useResultsManager } from "./hooks/useResultsManager";
 import { annotationApi } from "./services/annotationApi";
 import { extractVideoFrames } from "./services/videoFrameService";
 import { zoomViewportFor } from "./targetZoom.mjs";
@@ -26,8 +29,6 @@ import type {
   AnnotationApproach,
   AppPage,
   BoxPrompt,
-  CocoImage,
-  HealthResponse,
   ImageSize,
   MediaMode,
   OutlineRing,
@@ -38,7 +39,8 @@ import type {
   VideoFramePrompts,
   Viewport,
 } from "./types/annotation";
-import { downloadBlob, downloadDataUrl, filenameFromContentDisposition } from "./utils/download";
+import { boxToPayload } from "./types/api";
+import { downloadDataUrl } from "./utils/download";
 import { createEmptyPrompt, nextTrackedObject, objectsFromAnnotations } from "./utils/objects";
 import { monotonicNow } from "./utils/time";
 
@@ -76,7 +78,6 @@ function App() {
   const [isPreparingVideo, setIsPreparingVideo] = useState(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [annotationId, setAnnotationId] = useState("");
-  const [cocoImages, setCocoImages] = useState<CocoImage[]>([]);
   const [selectedCocoImageId, setSelectedCocoImageId] = useState<number | null>(
     null,
   );
@@ -100,10 +101,7 @@ function App() {
   const [isSavingOutline, setIsSavingOutline] = useState(false);
   const [draftBox, setDraftBox] = useState<BoxPrompt | null>(null);
   const [mask, setMask] = useState<SegmentResponse | null>(null);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthError, setHealthError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [datasetError, setDatasetError] = useState<string | null>(null);
   const [savedAnnotation, setSavedAnnotation] =
     useState<SavedAnnotation | null>(null);
   const [isLoadingCocoImage, setIsLoadingCocoImage] = useState(false);
@@ -111,17 +109,9 @@ function App() {
   const [isRunning, setIsRunning] = useState(false);
   /** Index of the prompt point highlighted in the list; the last one added by default. */
   const [highlightedPoint, setHighlightedPoint] = useState<number | null>(null);
-  const [results, setResults] = useState<ResultsResponse | null>(null);
-  const [isResultsLoading, setIsResultsLoading] = useState(true);
-  const [resultsVersion, setResultsVersion] = useState(0);
-  const [isExporting, setIsExporting] = useState(false);
-  /** Why the last export was refused, shown beside the Export button itself. */
-  const [exportError, setExportError] = useState<string | null>(null);
   /** Image id typed into the jump field, so a chosen image is reachable without
       scrolling a 291-entry dropdown. */
   const [jumpImageId, setJumpImageId] = useState("");
-  /** Result row whose saved mask is being previewed. */
-  const [previewResult, setPreviewResult] = useState<ResultRow | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number | null>(null);
   /** Inference time summed across every mask generation so far for the current object. */
   const [totalInferenceMs, setTotalInferenceMs] = useState(0);
@@ -129,6 +119,19 @@ function App() {
   const [annotationSeconds, setAnnotationSeconds] = useState<number | null>(
     null,
   );
+
+  const { health, healthError } = useHealthStatus();
+  const { cocoImages, datasetError, setDatasetError } = useCocoDataset();
+  const {
+    results,
+    isResultsLoading,
+    isExporting,
+    exportError,
+    previewResult,
+    setPreviewResult,
+    refreshResults,
+    downloadResults,
+  } = useResultsManager();
   const imageRef = useRef<HTMLImageElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -210,43 +213,7 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    annotationApi
-      .getHealth()
-      .then((result) => {
-        if (!active) return;
-        setHealth(result);
-        setHealthError(null);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        setHealth(null);
-        setHealthError(reason instanceof Error ? reason.message : String(reason));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
-  useEffect(() => {
-    let active = true;
-    annotationApi
-      .getCocoImages()
-      .then((result) => {
-        if (!active) return;
-        setCocoImages(result.images);
-        setDatasetError(null);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        setCocoImages([]);
-        setDatasetError(reason instanceof Error ? reason.message : String(reason));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -573,24 +540,7 @@ function App() {
     setAnnotationSeconds(null);
   }
 
-  // The results page browses every recorded annotation, so it fetches unscoped;
-  // it refetches whenever an annotation is accepted or the page is opened.
-  useEffect(() => {
-    let active = true;
-    annotationApi.getResults()
-      .then((body) => {
-        if (active) setResults(body);
-      })
-      .catch(() => {
-        if (active) setResults(null);
-      })
-      .finally(() => {
-        if (active) setIsResultsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [resultsVersion]);
+
 
   // Restore completion state from saved results so previously annotated objects
   // are marked done when an image is opened (prevents repeating work).
@@ -639,29 +589,7 @@ function App() {
     );
   }, [mediaMode, results, selectedCocoImageId]);
 
-  async function downloadResults() {
-    setIsExporting(true);
-    setExportError(null);
-    try {
-      const { blob, response } = await annotationApi.exportResults();
-      downloadBlob(
-        blob,
-        filenameFromContentDisposition(response.headers.get("content-disposition"), "annotations.zip"),
-      );
-    } catch (reason: unknown) {
-      // The reason goes next to the button that was pressed. The annotate view's
-      // banner is hidden while the results page is open, so routing it there made a
-      // refused export look like a click that did nothing.
-      setExportError(
-        reason instanceof Error ? `Export failed: ${reason.message}` : "Export failed.",
-      );
-      // A refusal usually means the page is showing records the backend no longer
-      // has; refetch so the summary and the button agree with what is on disk.
-      setResultsVersion((current) => current + 1);
-    } finally {
-      setIsExporting(false);
-    }
-  }
+
 
   function handleCanvasPointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (OUTLINE_TOOLS.has(tool)) {
@@ -859,14 +787,11 @@ function App() {
         image_id: selectedCocoImageId,
         annotation_id: activeTarget.annId,
         elapsed_seconds: elapsedSeconds,
-        parts: rings.map((ring) => ring.map((point) => [point.x, point.y])),
+        parts: rings.map((ring) => ring.map((point) => [point.x, point.y] as [number, number])),
         mode: tool === "freehand" ? "freehand" : "polygon",
       });
-      if (!("iou" in body) || !("dice" in body)) {
-        throw new Error("The backend response did not contain evaluation metrics.");
-      }
       setOutlineResult(body);
-      setResultsVersion((current) => current + 1);
+      refreshResults();
       setAnnotationSeconds(elapsedSeconds);
       setTrackedObjects((current) =>
         current.map((object) =>
@@ -1172,15 +1097,10 @@ function App() {
             "prompt",
             JSON.stringify({
               points: prompt.points,
-              box: prompt.box
-                ? [prompt.box.x0, prompt.box.y0, prompt.box.x1, prompt.box.y1]
-                : null,
+              box: boxToPayload(prompt.box),
             }),
           );
           const body = await annotationApi.segment(form);
-          if (!("mask_png_base64" in body)) {
-            throw new Error("The backend response did not contain a mask.");
-          }
           return [Number(objectId), body] as const;
         }),
       );
@@ -1211,9 +1131,7 @@ function App() {
           object_id: Number(objectId),
           prompt: {
             points: prompt.points,
-            box: prompt.box
-              ? [prompt.box.x0, prompt.box.y0, prompt.box.x1, prompt.box.y1]
-              : null,
+            box: boxToPayload(prompt.box),
           },
         })),
     ).filter(({ prompt }) => prompt.points.length > 0 || prompt.box !== null);
@@ -1229,16 +1147,7 @@ function App() {
     });
     form.append("keyframes", JSON.stringify(keyframes));
     try {
-      const body = await annotationApi.trackVideo(form);
-      if (
-        !("mask_png_base64" in body) ||
-        Object.keys(body.mask_png_base64).length !== promptedObjectIds.size ||
-        Object.values(body.mask_png_base64).some(
-          (masks) => masks.length !== videoFrames.length,
-        )
-      ) {
-        throw new Error("The video tracker returned an incomplete mask sequence.");
-      }
+      const body = await annotationApi.trackVideo(form, videoFrames.length, promptedObjectIds.size);
       setVideoMasks(body.mask_png_base64);
       setInferenceMs(monotonicNow() - started);
       if (annotationStart.current !== null) {
@@ -1292,16 +1201,11 @@ function App() {
           mask_png_base64: mask?.mask_png_base64,
           prompt: {
             points: prompts.points,
-            box: prompts.box ? [prompts.box.x0, prompts.box.y0, prompts.box.x1, prompts.box.y1] : null,
+            box: boxToPayload(prompts.box),
           },
         });
-        if (!("iou" in body) || !("dice" in body)) {
-          throw new Error(
-            "The backend response did not contain evaluation metrics.",
-          );
-        }
         setSavedAnnotation(body);
-        setResultsVersion((current) => current + 1);
+        refreshResults();
         setAnnotationSeconds(elapsedSeconds);
         setTrackedObjects((current) =>
           current.map((object) =>
@@ -1341,7 +1245,7 @@ function App() {
           }
           setActivePage(page);
           if (page === "results") {
-            setResultsVersion((current) => current + 1);
+            refreshResults();
           }
         }}
       />

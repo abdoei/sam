@@ -1,5 +1,5 @@
-import { TRACK_OBJECT_COLORS } from "../constants/annotation";
-import type { CocoAnnotation, TrackedObject, VideoFramePrompts } from "../types/annotation";
+import { TRACK_OBJECT_COLORS } from "../constants/annotation.ts";
+import type { CocoAnnotation, TrackedObject, VideoFramePrompts } from "../types/annotation.ts";
 
 export function createEmptyPrompt(): VideoFramePrompts {
   return { points: [], box: null };

@@ -5,8 +5,38 @@ import type {
   SegmentResponse,
   VideoTrackResponse,
 } from "../types/annotation";
+import type { SaveAnnotationPayload, SavePolygonPayload } from "../types/api";
 import type { ResultsResponse } from "../ResultsPage";
 import { HttpClient, httpClient } from "./apiClient";
+
+function assertSegmentResponse(body: unknown): SegmentResponse {
+  if (!body || typeof body !== "object" || !("mask_png_base64" in body)) {
+    throw new Error("The backend response did not contain a mask.");
+  }
+  return body as SegmentResponse;
+}
+
+function assertTrackResponse(body: unknown, expectedFrames: number, expectedObjects: number): VideoTrackResponse {
+  if (!body || typeof body !== "object" || !("mask_png_base64" in body)) {
+    throw new Error("The video tracker returned an incomplete mask sequence.");
+  }
+  const response = body as VideoTrackResponse;
+  const masks = response.mask_png_base64;
+  if (
+    Object.keys(masks).length !== expectedObjects ||
+    Object.values(masks).some((frames) => frames.length !== expectedFrames)
+  ) {
+    throw new Error("The video tracker returned an incomplete mask sequence.");
+  }
+  return response;
+}
+
+function assertSavedAnnotation(body: unknown, missingMessage: string): SavedAnnotation {
+  if (!body || typeof body !== "object" || !("iou" in body) || !("dice" in body)) {
+    throw new Error(missingMessage);
+  }
+  return body as SavedAnnotation;
+}
 
 /** API boundary for the annotation backend. Depends on HttpClient abstraction (DIP). */
 export class AnnotationApi {
@@ -40,20 +70,24 @@ export class AnnotationApi {
     return btoa(binary);
   }
 
-  segment(form: FormData): Promise<SegmentResponse | { detail?: unknown }> {
-    return this.http.postForm<SegmentResponse | { detail?: unknown }>("/api/segment", form);
+  async segment(form: FormData): Promise<SegmentResponse> {
+    const body = await this.http.postForm<unknown>("/api/segment", form);
+    return assertSegmentResponse(body);
   }
 
-  trackVideo(form: FormData): Promise<VideoTrackResponse | { detail?: unknown }> {
-    return this.http.postForm<VideoTrackResponse | { detail?: unknown }>("/api/video/track", form);
+  async trackVideo(form: FormData, expectedFrames: number, expectedObjects: number): Promise<VideoTrackResponse> {
+    const body = await this.http.postForm<unknown>("/api/video/track", form);
+    return assertTrackResponse(body, expectedFrames, expectedObjects);
   }
 
-  saveAnnotation(payload: unknown): Promise<SavedAnnotation | { detail?: unknown }> {
-    return this.http.postJson<SavedAnnotation | { detail?: unknown }>("/api/annotations", payload);
+  async saveAnnotation(payload: SaveAnnotationPayload): Promise<SavedAnnotation> {
+    const body = await this.http.postJson<unknown, SaveAnnotationPayload>("/api/annotations", payload);
+    return assertSavedAnnotation(body, "The backend response did not contain evaluation metrics.");
   }
 
-  savePolygonAnnotation(payload: unknown): Promise<SavedAnnotation | { detail?: unknown }> {
-    return this.http.postJson<SavedAnnotation | { detail?: unknown }>("/api/annotations/polygon", payload);
+  async savePolygonAnnotation(payload: SavePolygonPayload): Promise<SavedAnnotation> {
+    const body = await this.http.postJson<unknown, SavePolygonPayload>("/api/annotations/polygon", payload);
+    return assertSavedAnnotation(body, "The backend response did not contain evaluation metrics.");
   }
 
   getResults(): Promise<ResultsResponse> {
