@@ -3,10 +3,7 @@ import type { ChangeEvent, FormEvent, PointerEvent } from "react";
 import "./App.css";
 import { AboutPage } from "./components/AboutPage";
 import { TopBar } from "./components/TopBar";
-import { AnnotateIntro } from "./components/AnnotateIntro";
-import { PromptSidebar } from "./components/PromptSidebar";
-import { CanvasToolbar } from "./components/CanvasToolbar";
-import { AnnotationStage } from "./components/AnnotationStage";
+import { AnnotateView } from "./components/AnnotateView";
 import { ResultsPage } from "./ResultsPage";
 import { SavedMaskPreview } from "./SavedMaskPreview";
 import { visibleLayers } from "./canvasLayers.mts";
@@ -1284,222 +1281,210 @@ function App() {
         </>
       )}
 
-      <div className="annotator-view" hidden={activePage !== "annotate"}>
-      <AnnotateIntro />
-
-      <div className="workspace">
-        <section className="canvas-panel" aria-label="Image annotation canvas">
-          <CanvasToolbar
-            activeTrackedObjectId={activeTrackedObjectId}
-            annotationApproach={annotationApproach}
-            cocoImages={cocoImages}
-            currentVideoFrame={currentVideoFrame}
-            imageMasks={imageMasks}
-            imagePrompts={imagePrompts}
-            isLoadingCocoImage={isLoadingCocoImage}
-            isPreparingVideo={isPreparingVideo}
-            isRunning={isRunning}
-            jumpImageId={jumpImageId}
-            layers={{ outline: layers.outline }}
-            mask={mask}
-            mediaMode={mediaMode}
-            onClearActiveCondition={clearActiveCondition}
-            onFitImage={() => setViewport(null)}
-            onJumpImageIdChange={setJumpImageId}
-            onJumpToImageId={jumpToImageId}
-            onLoadCocoImage={(imageId) => void loadCocoImage(imageId)}
-            onNavigateCocoSample={navigateCocoSample}
-            onSelectAnnotationApproach={(approach) => {
-              setAnnotationApproach(approach);
-              setOutline(null);
-              setOutlineParts([]);
-              setOutlineResult(null);
-              setTool(approach === "sam2" ? "positive" : "polygon");
-            }}
-            onSelectImageMode={() => {
-              videoRef.current?.pause();
+      <AnnotateView
+        hidden={activePage !== "annotate"}
+        device={health?.model.device}
+        config={health?.model.config}
+        toolbar={{
+          activeTrackedObjectId,
+          annotationApproach,
+          cocoImages,
+          currentVideoFrame,
+          imageMasks,
+          imagePrompts,
+          isLoadingCocoImage,
+          isPreparingVideo,
+          isRunning,
+          jumpImageId,
+          layers: { outline: layers.outline },
+          mask,
+          mediaMode,
+          onClearActiveCondition: clearActiveCondition,
+          onFitImage: () => setViewport(null),
+          onJumpImageIdChange: setJumpImageId,
+          onJumpToImageId: jumpToImageId,
+          onLoadCocoImage: (imageId) => void loadCocoImage(imageId),
+          onNavigateCocoSample: navigateCocoSample,
+          onSelectAnnotationApproach: (approach) => {
+            setAnnotationApproach(approach);
+            setOutline(null);
+            setOutlineParts([]);
+            setOutlineResult(null);
+            setTool(approach === "sam2" ? "positive" : "polygon");
+          },
+          onSelectImageMode: () => {
+            videoRef.current?.pause();
+            setIsVideoPlaying(false);
+            setMediaMode("image");
+          },
+          onSelectTool: (nextTool) => {
+            setTool(nextTool);
+            setOutline(null);
+            setOutlineParts([]);
+            setOutlineResult(null);
+          },
+          onSelectVideoMode: () => {
+            setMediaMode("video");
+            setAnnotationApproach("sam2");
+            setTool("positive");
+            setOutline(null);
+            setOutlineParts([]);
+            setOutlineResult(null);
+          },
+          onToggleReferenceMask: () => {
+            if (referenceFlashTimeout.current !== null) {
+              window.clearTimeout(referenceFlashTimeout.current);
+              referenceFlashTimeout.current = null;
+            }
+            setShowReferenceMask((current) => !current);
+          },
+          onVideoChange: (event) => void handleVideoChange(event),
+          outline,
+          outlineParts,
+          outlineResult,
+          selectedCocoImageId,
+          selectedCocoImageIndex,
+          showReferenceMask,
+          tool,
+          videoFile,
+          videoMasks,
+          videoPrompts,
+          viewport,
+        }}
+        stage={{
+          canvasRef,
+          currentVideoFrame,
+          file,
+          imageRef,
+          imageSize,
+          imageUrl,
+          isPreparingVideo,
+          isRunning,
+          isVideoPlaying,
+          mediaMode,
+          onCanvasPointerDown: handleCanvasPointerDown,
+          onCanvasPointerMove: (event) => {
+            handleOutlinePointerMove(event);
+            handleBoxMove(event);
+          },
+          onCanvasPointerUp: (event) => {
+            handleOutlinePointerUp();
+            handleBoxEnd(event);
+          },
+          onFileChange: handleFileChange,
+          onImageLoad: (size) => {
+            setImageSize(size);
+            if (canvasRef.current) {
+              canvasRef.current.width = size.width;
+              canvasRef.current.height = size.height;
+            }
+          },
+          onSampleVideoSegment: (startTime) => {
+            if (videoFile) void sampleVideoSegment(videoFile, startTime);
+          },
+          onSeekFrame: (frameIndex) => {
+            setCurrentVideoFrame(frameIndex);
+            if (videoRef.current) {
+              videoRef.current.currentTime = videoSegmentStart + frameIndex * videoFrameInterval;
+            }
+          },
+          onSelectVideoSegmentStart: (startTime) => {
+            setSelectedVideoSegmentStart(startTime);
+            videoRef.current?.pause();
+            setIsVideoPlaying(false);
+            if (videoRef.current) videoRef.current.currentTime = startTime;
+          },
+          onToggleVideoPlayback: () => {
+            const player = videoRef.current;
+            if (!player) return;
+            if (player.paused) {
+              player.play().then(() => setIsVideoPlaying(true)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+            } else {
+              player.pause();
               setIsVideoPlaying(false);
-              setMediaMode("image");
-            }}
-            onSelectTool={(nextTool) => {
-              setTool(nextTool);
-              setOutline(null);
-              setOutlineParts([]);
-              setOutlineResult(null);
-            }}
-            onSelectVideoMode={() => {
-              setMediaMode("video");
-              setAnnotationApproach("sam2");
-              setTool("positive");
-              setOutline(null);
-              setOutlineParts([]);
-              setOutlineResult(null);
-            }}
-            onToggleReferenceMask={() => {
-              if (referenceFlashTimeout.current !== null) {
-                window.clearTimeout(referenceFlashTimeout.current);
-                referenceFlashTimeout.current = null;
-              }
-              setShowReferenceMask((current) => !current);
-            }}
-            onVideoChange={(event) => void handleVideoChange(event)}
-            outline={outline}
-            outlineParts={outlineParts}
-            outlineResult={outlineResult}
-            selectedCocoImageId={selectedCocoImageId}
-            selectedCocoImageIndex={selectedCocoImageIndex}
-            showReferenceMask={showReferenceMask}
-            tool={tool}
-            videoFile={videoFile}
-            videoMasks={videoMasks}
-            videoPrompts={videoPrompts}
-            viewport={viewport}
-          />
-          <AnnotationStage
-            canvasRef={canvasRef}
-            currentVideoFrame={currentVideoFrame}
-            file={file}
-            imageRef={imageRef}
-            imageSize={imageSize}
-            imageUrl={imageUrl}
-            isPreparingVideo={isPreparingVideo}
-            isRunning={isRunning}
-            isVideoPlaying={isVideoPlaying}
-            mediaMode={mediaMode}
-            onCanvasPointerDown={handleCanvasPointerDown}
-            onCanvasPointerMove={(event) => {
-              handleOutlinePointerMove(event);
-              handleBoxMove(event);
-            }}
-            onCanvasPointerUp={(event) => {
-              handleOutlinePointerUp();
-              handleBoxEnd(event);
-            }}
-            onFileChange={handleFileChange}
-            onImageLoad={(size) => {
-              setImageSize(size);
-              if (canvasRef.current) {
-                canvasRef.current.width = size.width;
-                canvasRef.current.height = size.height;
-              }
-            }}
-            onSampleVideoSegment={(startTime) => {
-              if (videoFile) void sampleVideoSegment(videoFile, startTime);
-            }}
-            onSeekFrame={(frameIndex) => {
-              setCurrentVideoFrame(frameIndex);
+            }
+          },
+          onVideoChange: (event) => void handleVideoChange(event),
+          onVideoEnded: () => setIsVideoPlaying(false),
+          onVideoTimeUpdate: (time, paused) => {
+            const segmentEnd = videoSegmentStart + videoSegmentDuration;
+            if (time >= segmentEnd && !paused) {
               if (videoRef.current) {
-                videoRef.current.currentTime = videoSegmentStart + frameIndex * videoFrameInterval;
+                videoRef.current.pause();
+                videoRef.current.currentTime = Math.max(videoSegmentStart, segmentEnd - 0.01);
               }
-            }}
-            onSelectVideoSegmentStart={(startTime) => {
-              setSelectedVideoSegmentStart(startTime);
-              videoRef.current?.pause();
               setIsVideoPlaying(false);
-              if (videoRef.current) videoRef.current.currentTime = startTime;
-            }}
-            onToggleVideoPlayback={() => {
-              const player = videoRef.current;
-              if (!player) return;
-              if (player.paused) {
-                player.play().then(() => setIsVideoPlaying(true)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-              } else {
-                player.pause();
-                setIsVideoPlaying(false);
-              }
-            }}
-            onVideoChange={(event) => void handleVideoChange(event)}
-            onVideoEnded={() => setIsVideoPlaying(false)}
-            onVideoTimeUpdate={(time, paused) => {
-              const segmentEnd = videoSegmentStart + videoSegmentDuration;
-              if (time >= segmentEnd && !paused) {
-                if (videoRef.current) {
-                  videoRef.current.pause();
-                  videoRef.current.currentTime = Math.max(videoSegmentStart, segmentEnd - 0.01);
-                }
-                setIsVideoPlaying(false);
-              }
-              const frameIndex = Math.min(videoFrames.length - 1, Math.round(Math.max(0, time - videoSegmentStart) / videoFrameInterval));
-              if (frameIndex >= 0) setCurrentVideoFrame(frameIndex);
-            }}
-            selectedVideoSegmentStart={selectedVideoSegmentStart}
-            tool={tool}
-            videoDuration={videoDuration}
-            videoFile={videoFile}
-            videoFrameInterval={videoFrameInterval}
-            videoFrames={videoFrames}
-            videoRef={videoRef}
-            videoSegmentDuration={videoSegmentDuration}
-            videoSegmentStart={videoSegmentStart}
-            videoUrl={videoUrl}
-            viewport={viewport}
-          />
-        </section>
-
-        <PromptSidebar
-          activeObjectPrompts={activeObjectPrompts}
-          activeTarget={activeTarget}
-          activeTrackedObjectId={activeTrackedObjectId}
-          annotationApproach={annotationApproach}
-          annotationId={annotationId}
-          annotationProgress={annotationProgress}
-          annotationSeconds={annotationSeconds}
-          canRun={canRun}
-          currentVideoFrame={currentVideoFrame}
-          datasetError={datasetError}
-          error={error}
-          health={health}
-          healthError={healthError}
-          highlightedPoint={highlightedPoint}
-          imageMasks={imageMasks}
-          imagePrompts={imagePrompts}
-          inferenceMs={inferenceMs}
-          inferenceRuns={inferenceRuns}
-          isLoadingCocoImage={isLoadingCocoImage}
-          isPreparingVideo={isPreparingVideo}
-          isRunning={isRunning}
-          isSavingAnnotation={isSavingAnnotation}
-          isSavingOutline={isSavingOutline}
-          layers={{ outline: layers.outline, promptChips: layers.promptChips }}
-          mask={mask}
-          mediaMode={mediaMode}
-          onAcceptAnnotation={() => void acceptAnnotation()}
-          onAddTrackedObject={addTrackedObject}
-          onAnnotationIdChange={setAnnotationId}
-          onClearObjectWork={clearObjectWork}
-          onClearOutline={clearOutline}
-          onClosePolygon={() => void closePolygon()}
-          onDownloadVideoMasks={downloadVideoMasks}
-          onFinishCurrentPart={finishCurrentPart}
-          onRemoveTrackedObject={removeTrackedObject}
-          onRemoveVideoBox={removeVideoBox}
-          onRemoveVideoPoint={removeVideoPoint}
-          onRunSegmentation={() => void runSegmentation()}
-          onSelectObject={selectTrackedObject}
-          onSetHighlightedPoint={setHighlightedPoint}
-          onUndoPart={undoPart}
-          outline={outline}
-          outlineParts={outlineParts}
-          outlineResult={outlineResult}
-          savedAnnotation={savedAnnotation}
-          selectedCocoImageId={selectedCocoImageId}
-          tool={tool}
-          totalInferenceMs={totalInferenceMs}
-          trackedObjects={trackedObjects}
-          videoFrames={videoFrames}
-          videoMasks={videoMasks}
-          videoPrompts={videoPrompts}
-        />
-      </div>
-
-      <footer className="page-footer">
-        <span>Local inference · Images are processed on this machine</span>
-        <span>
-          Backend: {health?.model.device ?? "—"} ·{" "}
-          {health?.model.config ?? "SAM2.1 Hiera-T"}
-        </span>
-      </footer>
-      </div>
+            }
+            const frameIndex = Math.min(videoFrames.length - 1, Math.round(Math.max(0, time - videoSegmentStart) / videoFrameInterval));
+            if (frameIndex >= 0) setCurrentVideoFrame(frameIndex);
+          },
+          selectedVideoSegmentStart,
+          tool,
+          videoDuration,
+          videoFile,
+          videoFrameInterval,
+          videoFrames,
+          videoRef,
+          videoSegmentDuration,
+          videoSegmentStart,
+          videoUrl,
+          viewport,
+        }}
+        sidebar={{
+          activeObjectPrompts,
+          activeTarget,
+          activeTrackedObjectId,
+          annotationApproach,
+          annotationId,
+          annotationProgress,
+          annotationSeconds,
+          canRun,
+          currentVideoFrame,
+          datasetError,
+          error,
+          health,
+          healthError,
+          highlightedPoint,
+          imageMasks,
+          imagePrompts,
+          inferenceMs,
+          inferenceRuns,
+          isLoadingCocoImage,
+          isPreparingVideo,
+          isRunning,
+          isSavingAnnotation,
+          isSavingOutline,
+          layers: { outline: layers.outline, promptChips: layers.promptChips },
+          mask,
+          mediaMode,
+          onAcceptAnnotation: () => void acceptAnnotation(),
+          onAddTrackedObject: addTrackedObject,
+          onAnnotationIdChange: setAnnotationId,
+          onClearObjectWork: clearObjectWork,
+          onClearOutline: clearOutline,
+          onClosePolygon: () => void closePolygon(),
+          onDownloadVideoMasks: downloadVideoMasks,
+          onFinishCurrentPart: finishCurrentPart,
+          onRemoveTrackedObject: removeTrackedObject,
+          onRemoveVideoBox: removeVideoBox,
+          onRemoveVideoPoint: removeVideoPoint,
+          onRunSegmentation: () => void runSegmentation(),
+          onSelectObject: selectTrackedObject,
+          onSetHighlightedPoint: setHighlightedPoint,
+          onUndoPart: undoPart,
+          outline,
+          outlineParts,
+          outlineResult,
+          savedAnnotation,
+          selectedCocoImageId,
+          tool,
+          totalInferenceMs,
+          trackedObjects,
+          videoFrames,
+          videoMasks,
+          videoPrompts,
+        }}
+      />
     </main>
   );
 }
