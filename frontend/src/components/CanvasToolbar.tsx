@@ -1,57 +1,8 @@
-import type { ChangeEvent, FormEvent } from "react";
 import { TOOL_ICONS, TOOL_LABELS, TOOLS_BY_APPROACH } from "../constants/annotation";
-import type {
-  AnnotationApproach,
-  CocoImage,
-  MediaMode,
-  OutlineRing,
-  SavedAnnotation,
-  SegmentResponse,
-  Tool,
-  VideoFramePrompts,
-  Viewport,
-} from "../types/annotation";
+import { useAnnotate } from "../context/AnnotateContext";
 
-type Props = {
-  activeTrackedObjectId: number;
-  annotationApproach: AnnotationApproach;
-  cocoImages: CocoImage[];
-  currentVideoFrame: number;
-  imageMasks: Record<number, SegmentResponse>;
-  imagePrompts: Record<number, VideoFramePrompts>;
-  isLoadingCocoImage: boolean;
-  isPreparingVideo: boolean;
-  isRunning: boolean;
-  jumpImageId: string;
-  layers: { outline: boolean };
-  mask: SegmentResponse | null;
-  mediaMode: MediaMode;
-  onClearActiveCondition: () => void;
-  onFitImage: () => void;
-  onJumpImageIdChange: (value: string) => void;
-  onJumpToImageId: (event: FormEvent) => void;
-  onLoadCocoImage: (imageId: number) => void;
-  onNavigateCocoSample: (offset: -1 | 1) => void;
-  onSelectAnnotationApproach: (approach: AnnotationApproach) => void;
-  onSelectImageMode: () => void;
-  onSelectTool: (tool: Tool) => void;
-  onSelectVideoMode: () => void;
-  onToggleReferenceMask: () => void;
-  onVideoChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  outline: OutlineRing | null;
-  outlineParts: OutlineRing[];
-  outlineResult: SavedAnnotation | null;
-  selectedCocoImageId: number | null;
-  selectedCocoImageIndex: number;
-  showReferenceMask: boolean;
-  tool: Tool;
-  videoFile: File | null;
-  videoMasks: Record<string, Array<string | null>>;
-  videoPrompts: Record<number, Record<number, VideoFramePrompts>>;
-  viewport: Viewport | null;
-};
-
-export function CanvasToolbar(props: Props) {
+export function CanvasToolbar() {
+  const { state, actions } = useAnnotate();
   const {
     activeTrackedObjectId,
     annotationApproach,
@@ -66,6 +17,19 @@ export function CanvasToolbar(props: Props) {
     layers,
     mask,
     mediaMode,
+    outline,
+    outlineParts,
+    outlineResult,
+    selectedCocoImageId,
+    selectedCocoImageIndex,
+    showReferenceMask,
+    tool,
+    videoFile,
+    videoMasks,
+    videoPrompts,
+    viewport,
+  } = state;
+  const {
     onClearActiveCondition,
     onFitImage,
     onJumpImageIdChange,
@@ -78,18 +42,7 @@ export function CanvasToolbar(props: Props) {
     onSelectVideoMode,
     onToggleReferenceMask,
     onVideoChange,
-    outline,
-    outlineParts,
-    outlineResult,
-    selectedCocoImageId,
-    selectedCocoImageIndex,
-    showReferenceMask,
-    tool,
-    videoFile,
-    videoMasks,
-    videoPrompts,
-    viewport,
-  } = props;
+  } = actions;
 
   return (
     <div className="canvas-toolbar">

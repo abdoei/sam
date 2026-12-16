@@ -655,26 +655,103 @@ function App() {
         hidden={activePage !== "annotate"}
         device={health?.model.device}
         config={health?.model.config}
-        toolbar={{
+        state={{
+          activeObjectPrompts,
+          activeTarget,
           activeTrackedObjectId,
           annotationApproach,
+          annotationId,
+          annotationProgress,
+          annotationSeconds,
+          canRun,
+          canvasRef,
           cocoImages,
           currentVideoFrame,
+          datasetError,
+          error,
+          file,
+          health,
+          healthError,
+          highlightedPoint,
           imageMasks,
           imagePrompts,
+          imageRef,
+          imageSize,
+          imageUrl,
+          inferenceMs,
+          inferenceRuns,
           isLoadingCocoImage,
           isPreparingVideo,
           isRunning,
+          isSavingAnnotation,
+          isSavingOutline,
+          isVideoPlaying,
           jumpImageId,
-          layers: { outline: layers.outline },
+          layers,
           mask,
           mediaMode,
+          outline,
+          outlineParts,
+          outlineResult,
+          savedAnnotation,
+          selectedCocoImageId,
+          selectedCocoImageIndex,
+          showReferenceMask,
+          tool,
+          totalInferenceMs,
+          trackedObjects,
+          videoDuration,
+          videoFile,
+          videoFrameInterval,
+          videoFrames,
+          videoMasks,
+          videoPrompts,
+          videoRef,
+          videoSegmentDuration,
+          videoSegmentStart,
+          videoUrl,
+          viewport,
+        }}
+        actions={{
+          onAcceptAnnotation: () => void acceptAnnotation(),
+          onAddTrackedObject: addTrackedObject,
+          onAnnotationIdChange: setAnnotationId,
+          onCanvasPointerDown: handleCanvasPointerDown,
+          onCanvasPointerMove: (event) => {
+            handleOutlinePointerMove(event);
+            handleBoxMove(event);
+          },
+          onCanvasPointerUp: (event) => {
+            handleOutlinePointerUp();
+            handleBoxEnd(event);
+          },
           onClearActiveCondition: clearActiveCondition,
+          onClearObjectWork: clearObjectWork,
+          onClearOutline: clearOutline,
+          onClosePolygon: () => void closePolygon(),
+          onDownloadVideoMasks: downloadVideoMasks,
+          onFileChange: handleFileChange,
+          onFinishCurrentPart: finishCurrentPart,
           onFitImage: () => setViewport(null),
+          onImageLoad: (size) => {
+            setImageSize(size);
+            if (canvasRef.current) {
+              canvasRef.current.width = size.width;
+              canvasRef.current.height = size.height;
+            }
+          },
           onJumpImageIdChange: setJumpImageId,
           onJumpToImageId: jumpToImageId,
           onLoadCocoImage: (imageId) => void loadCocoImage(imageId),
           onNavigateCocoSample: navigateCocoSample,
+          onRemoveTrackedObject: removeTrackedObject,
+          onRemoveVideoBox: removeVideoBox,
+          onRemoveVideoPoint: removeVideoPoint,
+          onRunSegmentation: () => void runSegmentation(),
+          onSampleVideoSegment: (startTime) => {
+            if (videoFile) void sampleVideoSegment(videoFile, startTime);
+          },
+          onSeekFrame: seekFrame,
           onSelectAnnotationApproach: (approach) => {
             setAnnotationApproach(approach);
             clearOutlineDrawing();
@@ -685,6 +762,7 @@ function App() {
             setIsVideoPlaying(false);
             setMediaMode("image");
           },
+          onSelectObject: selectTrackedObject,
           onSelectTool: (nextTool) => {
             setTool(nextTool);
             clearOutlineDrawing();
@@ -695,19 +773,17 @@ function App() {
             setTool("positive");
             clearOutlineDrawing();
           },
+          onSelectVideoSegmentStart: (startTime) => {
+            setSelectedVideoSegmentStart(startTime);
+            selectSegmentStart(startTime);
+          },
+          onSetHighlightedPoint: setHighlightedPoint,
           onToggleReferenceMask: toggleReferenceMask,
+          onToggleVideoPlayback: togglePlayback,
+          onUndoPart: undoPart,
           onVideoChange: (event) => void handleVideoChange(event),
-          outline,
-          outlineParts,
-          outlineResult,
-          selectedCocoImageId,
-          selectedCocoImageIndex,
-          showReferenceMask,
-          tool,
-          videoFile,
-          videoMasks,
-          videoPrompts,
-          viewport,
+          onVideoEnded: () => setIsVideoPlaying(false),
+          onVideoTimeUpdate: handleTimeUpdate,
         }}
         stage={{
           canvasRef,
