@@ -11,7 +11,6 @@ import {
   INITIAL_TRACKED_OBJECT,
   OUTLINE_TOOLS,
   REFERENCE_MASK_FLASH_MS,
-  VIDEO_FRAME_INTERVAL_SECONDS,
 } from "./constants/annotation";
 import { useCanvasRenderer } from "./hooks/useCanvasRenderer";
 import { useCocoDataset } from "./hooks/useCocoDataset";
@@ -19,8 +18,8 @@ import { useHealthStatus } from "./hooks/useHealthStatus";
 import { useResultsManager } from "./hooks/useResultsManager";
 import { useOutlineEditor } from "./hooks/useOutlineEditor";
 import { usePromptEditing } from "./hooks/usePromptEditing";
+import { useVideoWorkspace } from "./hooks/useVideoWorkspace";
 import { annotationApi } from "./services/annotationApi";
-import { extractVideoFrames } from "./services/videoFrameService";
 import { zoomViewportFor } from "./targetZoom.mjs";
 import type {
   AnnotationApproach,
@@ -36,7 +35,6 @@ import type {
   Viewport,
 } from "./types/annotation";
 import { boxToPayload } from "./types/api";
-import { downloadDataUrl } from "./utils/download";
 import { createEmptyPrompt, nextTrackedObject, objectsFromAnnotations } from "./utils/objects";
 import { monotonicNow } from "./utils/time";
 
@@ -44,20 +42,7 @@ function App() {
   const [file, setFile] = useState<File | null>(null);
   const [activePage, setActivePage] = useState<AppPage>("annotate");
   const [mediaMode, setMediaMode] = useState<MediaMode>("image");
-  const [videoFile, setVideoFile] = useState<File | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [videoFrames, setVideoFrames] = useState<Blob[]>([]);
-  const [videoDuration, setVideoDuration] = useState<number | null>(null);
-  const [videoSegmentStart, setVideoSegmentStart] = useState(0);
-  const [selectedVideoSegmentStart, setSelectedVideoSegmentStart] = useState(0);
-  const [videoSegmentDuration, setVideoSegmentDuration] = useState(0);
-  const [videoFrameInterval, setVideoFrameInterval] = useState(
-    VIDEO_FRAME_INTERVAL_SECONDS,
-  );
-  const [currentVideoFrame, setCurrentVideoFrame] = useState(0);
-  const [videoPrompts, setVideoPrompts] = useState<
-    Record<number, Record<number, VideoFramePrompts>>
-  >({});
+  // video state/handlers wired via useVideoWorkspace below.
   const [imagePrompts, setImagePrompts] = useState<
     Record<number, VideoFramePrompts>
   >({});
@@ -68,11 +53,7 @@ function App() {
     INITIAL_TRACKED_OBJECT,
   ]);
   const [activeTrackedObjectId, setActiveTrackedObjectId] = useState(1);
-  const [videoMasks, setVideoMasks] = useState<
-    Record<string, Array<string | null>>
-  >({});
-  const [isPreparingVideo, setIsPreparingVideo] = useState(false);
-  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+
   const [annotationId, setAnnotationId] = useState("");
   const [selectedCocoImageId, setSelectedCocoImageId] = useState<number | null>(
     null,
@@ -122,6 +103,51 @@ function App() {
     downloadResults,
   } = useResultsManager();
 
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const boxStart = useRef<{ x: number; y: number } | null>(null);
+  const annotationStart = useRef<number | null>(null);
+  const referenceFlashTimeout = useRef<number | null>(null);
+  const clearOutlineDrawingRef = useRef<() => void>(() => {});
+
+  const resetTiming = () => {
+    setAnnotationSeconds(null);
+    setInferenceMs(null);
+    setTotalInferenceMs(0);
+    setInferenceRuns(0);
+    annotationStart.current = null;
+  };
+
+  const video = useVideoWorkspace({
+    trackedObjects,
+    videoRef,
+    canvasRef,
+    annotationStart,
+    onError: setError,
+    onSetImageSize: setImageSize,
+    onBeforeVideoLoad: () => {
+      setMediaMode("video");
+      setAnnotationApproach("sam2");
+      setTool("positive");
+      clearOutlineDrawingRef.current();
+      setImagePrompts({});
+      setImageMasks({});
+      setMask(null);
+      setTrackedObjects([INITIAL_TRACKED_OBJECT]);
+      setActiveTrackedObjectId(INITIAL_TRACKED_OBJECT.id);
+    },
+    onResetTiming: resetTiming,
+    onSetInferenceMs: setInferenceMs,
+    onSetAnnotationSeconds: setAnnotationSeconds,
+    onSetIsRunning: setIsRunning,
+  });
+  const {
+    videoFile, videoUrl, videoFrames, videoDuration, videoSegmentStart, selectedVideoSegmentStart,
+    videoSegmentDuration, videoFrameInterval, currentVideoFrame, videoPrompts, videoMasks,
+    isPreparingVideo, isVideoPlaying,
+    setVideoPrompts, setVideoMasks, setCurrentVideoFrame, setSelectedVideoSegmentStart, setIsVideoPlaying,
+    handleVideoChange, sampleVideoSegment, runVideoTracking, downloadVideoMasks,
+  } = video;
   const { addImagePoint, addVideoPoint, setImageBox, setVideoBox, removeVideoPoint, removeVideoBox } = usePromptEditing({
     mediaMode,
     activeTrackedObjectId,
@@ -134,11 +160,6 @@ function App() {
     setError,
   });
   const imageRef = useRef<HTMLImageElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const boxStart = useRef<{ x: number; y: number } | null>(null);
-  const annotationStart = useRef<number | null>(null);
-  const referenceFlashTimeout = useRef<number | null>(null);
   const activeImagePrompts = imagePrompts[activeTrackedObjectId] ?? createEmptyPrompt();
   const activeVideoFramePrompts = videoPrompts[activeTrackedObjectId]?.[currentVideoFrame] ?? createEmptyPrompt();
   const activeObjectPrompts =
@@ -158,9 +179,6 @@ function App() {
     outline,
     outlineResult,
     isSavingOutline,
-    setOutlineParts,
-    setOutline,
-    setOutlineResult,
     clearOutlineDrawing,
     resetOutlineState,
     startPolygonPoint,
@@ -187,6 +205,7 @@ function App() {
       );
     },
   });
+  clearOutlineDrawingRef.current = clearOutlineDrawing;
   const selectedCocoImageIndex = cocoImages.findIndex(
     (image) => image.id === selectedCocoImageId,
   );
@@ -413,106 +432,6 @@ function App() {
     setAnnotationSeconds(null);
     setSavedAnnotation(null);
     annotationStart.current = null;
-  }
-
-  async function handleVideoChange(event: ChangeEvent<HTMLInputElement>) {
-    const nextFile = event.currentTarget.files?.[0] ?? null;
-    if (!nextFile) return;
-    if (
-      nextFile.type !== "video/mp4" &&
-      !nextFile.name.toLowerCase().endsWith(".mp4")
-    ) {
-      setError("Video mode currently supports MP4 files.");
-      return;
-    }
-
-    videoRef.current?.pause();
-    setIsVideoPlaying(false);
-    setMediaMode("video");
-    // Video mode has no manual-outline condition: it scores against an image's
-    // ground truth, so leaving the outline approach selected would offer tools that
-    // cannot be scored.
-    setAnnotationApproach("sam2");
-    setTool("positive");
-    setOutline(null);
-    setOutlineParts([]);
-    setOutlineResult(null);
-    setVideoFile(nextFile);
-    setVideoFrames([]);
-    setVideoDuration(null);
-    setVideoSegmentStart(0);
-    setSelectedVideoSegmentStart(0);
-    setVideoSegmentDuration(0);
-    setVideoMasks({});
-    setVideoPrompts({});
-    setImagePrompts({});
-    setImageMasks({});
-    setMask(null);
-    setTrackedObjects([INITIAL_TRACKED_OBJECT]);
-    setActiveTrackedObjectId(INITIAL_TRACKED_OBJECT.id);
-    setCurrentVideoFrame(0);
-    setImageSize(null);
-    setError(null);
-    setAnnotationSeconds(null);
-    setInferenceMs(null);
-    setTotalInferenceMs(0);
-    setInferenceRuns(0);
-    annotationStart.current = null;
-    const nextUrl = URL.createObjectURL(nextFile);
-    setVideoUrl(nextUrl);
-    setIsPreparingVideo(true);
-    try {
-      const sampled = await extractVideoFrames(nextFile, 0);
-      setVideoFrames(sampled.frames);
-      setImageSize({ width: sampled.width, height: sampled.height });
-      setVideoFrameInterval(sampled.interval);
-      setVideoDuration(sampled.sourceDuration);
-      setVideoSegmentStart(0);
-      setSelectedVideoSegmentStart(0);
-      setVideoSegmentDuration(sampled.duration);
-      if (canvasRef.current) {
-        canvasRef.current.width = sampled.width;
-        canvasRef.current.height = sampled.height;
-      }
-    } catch (reason: unknown) {
-      setVideoFrames([]);
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setIsPreparingVideo(false);
-    }
-  }
-
-  async function sampleVideoSegment(fileToSample: File, startTime: number) {
-    videoRef.current?.pause();
-    setIsVideoPlaying(false);
-    setIsPreparingVideo(true);
-    setError(null);
-    try {
-      const sampled = await extractVideoFrames(fileToSample, startTime);
-      setVideoFrames(sampled.frames);
-      setImageSize({ width: sampled.width, height: sampled.height });
-      setVideoFrameInterval(sampled.interval);
-      setVideoSegmentStart(startTime);
-      setSelectedVideoSegmentStart(startTime);
-      setVideoSegmentDuration(sampled.duration);
-      setVideoMasks({});
-      setVideoPrompts({});
-      setCurrentVideoFrame(0);
-      setAnnotationSeconds(null);
-      setInferenceMs(null);
-    setTotalInferenceMs(0);
-    setInferenceRuns(0);
-      annotationStart.current = null;
-      if (canvasRef.current) {
-        canvasRef.current.width = sampled.width;
-        canvasRef.current.height = sampled.height;
-      }
-      if (videoRef.current) videoRef.current.currentTime = startTime;
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setIsPreparingVideo(false);
-    }
   }
 
   async function loadCocoImage(imageId: number) {
@@ -931,58 +850,6 @@ function App() {
     } finally {
       setIsRunning(false);
     }
-  }
-
-  async function runVideoTracking() {
-    const keyframes = Object.entries(videoPrompts).flatMap(
-      ([objectId, objectPrompts]) =>
-        Object.entries(objectPrompts).map(([frameIndex, prompt]) => ({
-          frame_index: Number(frameIndex),
-          object_id: Number(objectId),
-          prompt: {
-            points: prompt.points,
-            box: boxToPayload(prompt.box),
-          },
-        })),
-    ).filter(({ prompt }) => prompt.points.length > 0 || prompt.box !== null);
-    if (!videoFrames.length || !keyframes.length) return;
-    const promptedObjectIds = new Set(keyframes.map(({ object_id }) => object_id));
-
-    setIsRunning(true);
-    setError(null);
-    const started = monotonicNow();
-    const form = new FormData();
-    videoFrames.forEach((frame, frameIndex) => {
-      form.append("frames", frame, `frame-${frameIndex.toString().padStart(5, "0")}.jpg`);
-    });
-    form.append("keyframes", JSON.stringify(keyframes));
-    try {
-      const body = await annotationApi.trackVideo(form, videoFrames.length, promptedObjectIds.size);
-      setVideoMasks(body.mask_png_base64);
-      setInferenceMs(monotonicNow() - started);
-      if (annotationStart.current !== null) {
-        setAnnotationSeconds((monotonicNow() - annotationStart.current) / 1000);
-        annotationStart.current = null;
-      }
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setIsRunning(false);
-    }
-  }
-
-  function downloadVideoMasks() {
-    Object.entries(videoMasks).forEach(([objectId, objectMasks]) => {
-      const objectName =
-        trackedObjects.find((object) => object.id === Number(objectId))?.name ?? `Object-${objectId}`;
-      objectMasks.forEach((encodedMask, frameIndex) => {
-        if (!encodedMask) return;
-        downloadDataUrl(
-          `data:image/png;base64,${encodedMask}`,
-          `${videoFile?.name.replace(/\.mp4$/i, "") ?? "video"}-${objectName.replace(/\s+/g, "-").toLowerCase()}-mask-${frameIndex.toString().padStart(5, "0")}.png`,
-        );
-      });
-    });
   }
 
   async function acceptAnnotation() {
