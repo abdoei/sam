@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { filterResults, groupByImage, sortResults } from "../src/resultsTable.mts";
+import {
+  countFinishedImages,
+  filterResults,
+  groupByImage,
+  sortResults,
+} from "../src/resultsTable.mts";
 
 const rows = [
   { ann_id: 1, image_id: 10, category_name: "person", iou: 0.4, dice: 0.5, elapsed_seconds: 30, method: "sam2" },
@@ -58,4 +63,22 @@ test("groups keep every annotation for an image together", () => {
   assert.equal(first[0], 10);
   assert.deepEqual(first[1].map((row) => row.ann_id), [1, 2]);
   assert.equal(second[0], 11);
+});
+
+test("counts an image as finished only when all its annotations have results", () => {
+  const images = [
+    { id: 10, annotations: [{ id: 1 }, { id: 2 }] },
+    { id: 11, annotations: [{ id: 3 }] },
+    { id: 12, annotations: [{ id: 4 }] },
+  ];
+  const methods = [
+    { results: [{ image_id: 10, ann_id: 1 }, { image_id: 11, ann_id: 3 }] },
+    { results: [{ image_id: 10, ann_id: 2 }] },
+  ];
+
+  assert.equal(countFinishedImages(images, methods), 2);
+});
+
+test("counts images without annotations as finished", () => {
+  assert.equal(countFinishedImages([{ id: 1, annotations: [] }], []), 1);
 });

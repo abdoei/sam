@@ -1351,6 +1351,7 @@ function App() {
       {activePage === "results" && (
         <>
           <ResultsPage
+            cocoImages={cocoImages}
             exportError={exportError}
             isExporting={isExporting}
             loading={isResultsLoading}

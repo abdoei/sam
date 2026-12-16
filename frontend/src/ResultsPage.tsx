@@ -1,6 +1,13 @@
 import { useMemo, useState } from "react";
 
-import { filterResults, groupByImage, sortResults, type SortKey } from "./resultsTable.mts";
+import {
+  countFinishedImages,
+  filterResults,
+  groupByImage,
+  sortResults,
+  type SortKey,
+} from "./resultsTable.mts";
+import type { CocoImage } from "./types/annotation";
 
 export type ResultRow = {
   ann_id: number;
@@ -41,6 +48,7 @@ type Props = {
   isExporting: boolean;
   /** Why the last export attempt was refused, shown next to the button. */
   exportError?: string | null;
+  cocoImages: CocoImage[];
   onExport: () => void;
   onPreview: (row: ResultRow) => void;
 };
@@ -57,6 +65,7 @@ export function ResultsPage({
   loading,
   isExporting,
   exportError,
+  cocoImages,
   onExport,
   onPreview,
 }: Props) {
@@ -87,6 +96,10 @@ export function ResultsPage({
 
   const shown = rows.length;
   const total = results?.totals.all.count ?? 0;
+  const finishedImages = countFinishedImages(cocoImages, results?.methods ?? []);
+  const finishedImagePercentage = cocoImages.length
+    ? Math.round((finishedImages / cocoImages.length) * 100)
+    : null;
 
   return (
     <section className="results-page">
@@ -122,6 +135,17 @@ export function ResultsPage({
       {results && total > 0 ? (
         <>
           <div className="results-summary">
+            <div className="summary-tile">
+              <span className="summary-label">Finished images</span>
+              <strong>
+                {finishedImagePercentage === null
+                  ? "-"
+                  : `${finishedImagePercentage}%`}
+              </strong>
+              <span className="summary-sub">
+                {finishedImages} of {cocoImages.length} images
+              </span>
+            </div>
             <div className="summary-tile">
               <span className="summary-label">Annotations</span>
               <strong>{results.totals.all.count}</strong>

@@ -72,3 +72,23 @@ export function groupByImage<T extends { image_id: number }>(
   }
   return [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
 }
+
+export function countFinishedImages(
+  images: { id: number; annotations: { id: number }[] }[],
+  methods: { results: { ann_id: number; image_id: number }[] }[],
+): number {
+  const completedAnnotations = new Map<number, Set<number>>();
+  for (const { results } of methods) {
+    for (const row of results) {
+      const imageAnnotations = completedAnnotations.get(row.image_id) ?? new Set<number>();
+      imageAnnotations.add(row.ann_id);
+      completedAnnotations.set(row.image_id, imageAnnotations);
+    }
+  }
+
+  return images.filter((image) =>
+    image.annotations.every((annotation) =>
+      completedAnnotations.get(image.id)?.has(annotation.id),
+    ),
+  ).length;
+}
