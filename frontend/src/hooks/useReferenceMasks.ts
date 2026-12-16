@@ -50,6 +50,11 @@ export function useReferenceMasks({
   }, []);
 
   useEffect(() => {
+    // Hide stale reference when switching away or to a different image.
+    setShowReferenceMask(false);
+  }, [selectedCocoImageId, mediaMode]);
+
+  useEffect(() => {
     if (mediaMode !== "image" || selectedCocoImageId === null) return;
     const image = cocoImages.find((item) => item.id === selectedCocoImageId);
     if (!image) return;
