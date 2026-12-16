@@ -2,285 +2,311 @@
 
 [![CI](https://github.com/abdoei/sam/actions/workflows/ci.yml/badge.svg)](https://github.com/abdoei/sam/actions/workflows/ci.yml)
 
-A small, local web application for multi-object image/video annotation with SAM2
-point and rectangle prompts.
-The backend is Python/FastAPI and the frontend is React, TypeScript, and Vite. Model
-inference runs locally; images and prompts are not sent to a hosted segmentation
-service.
+Local web app for interactive image annotation and short-video mask propagation with
+[SAM 2](https://github.com/facebookresearch/sam2). The project compares SAM2
+prompting against a manual-outline baseline on a fixed COCO subset, recording mask
+quality (IoU/Dice) and annotation time.
 
-## Project stages
+- **Backend:** Python 3.11/3.12, FastAPI, Pillow/NumPy, pycocotools
+- **Frontend:** React 19, TypeScript, Vite
+- **Inference:** runs locally on your machine (`cpu` or `mps`); images, frames, and
+  prompts are sent only to the local backend, not to a hosted segmentation service
 
-- **M1 — Proposal and inference demo:** set up the reproducible stack, inspect a
-  COCO subset, and run prompted SAM2 inference in the browser.
-- **M2 — Working annotation tool:** save annotations, measure per-image annotation
-  time, and compare predicted masks with COCO ground truth using IoU.
-- **M3 — Evaluation and polish:** complete the time-savings and IoU analysis, add
-  usability improvements and a small user test, and package the demo/report.
+## Project status
 
-The team has two members: Student A owns the COCO data preparation and manual
-baseline; Student B combines the catalog's Student B (model/tool) and Student C
-(evaluation/integration) responsibilities.
+The codebase covers all three course milestones:
+
+- **M1 - proposal & inference demo:** reproducible stack, COCO subset download, and
+  prompted SAM2 image inference in the browser.
+- **M2 - working annotation tool:** multi-object prompting, saved annotations,
+  per-object annotation timing, and IoU/Dice scoring against COCO ground truth.
+- **M3 - evaluation & polish:** manual polygon/freehand baseline, per-condition
+  results pages, ZIP export, merged reports/charts, paired time-savings comparison,
+  and a small video-tracking workflow.
+
+Team ownership (from the proposal): Student A - COCO data preparation and manual
+baseline; Student B - model/tooling plus evaluation/integration.
+
+## What the app does
+
+### Image annotation (COCO subset)
+
+- Loads a fixed 291-image COCO 2017-val subset (from 300 selected IDs, 9 excluded;
+  see [Data](#coco-data-layout)).
+- Selecting a COCO image creates one tracked object per non-crowd ground-truth
+  annotation, named within its category (`person #1`, `person #2`, …) so multiple
+  instances are independently selectable.
+- Ground-truth boundaries are never drawn on the canvas. Selecting an object row
+  zooms to that object's bbox (with margin) and briefly flashes its cyan reference
+  mask; **Fit image** restores the full view. **Show reference mask** toggles the
+  COCO ground-truth mask under the prediction.
+- Two annotation conditions, switchable from the toolbar (switching clears an
+  in-progress outline so conditions cannot be mixed):
+  - **SAM2 prompts** - positive/negative point and box prompts per object.
+  - **Manual outline** - click polygon vertices or trace freehand; multi-part
+    objects are supported via **Add another part** (union) / **Undo last part**.
+- Accepting a SAM2 mask or scoring an outline compares the prediction to the selected
+  object's COCO ground-truth mask and records IoU, Dice, prompt/shape data, and
+  elapsed annotation time.
+- Timing semantics: the annotation timer starts on the first prompt/outline action.
+  Reaching an acceptable SAM2 mask can take several generation trials; the stored
+  cost is the **total model time across all trials** (`inference_seconds` /
+  `inference_runs`) plus total annotation seconds.
+- SAM2 and polygon results are stored separately (`data/evaluation/` vs
+  `data/evaluation_polygon/`) and can never be mixed. The UI restores per-object
+  completion/IoU from saved results when an image is reopened.
+- Local image upload is also supported (same prompt tools and timing), but COCO
+  scoring/export is only available for bundled subset images.
+
+### Video tracking (local MP4)
+
+- Accepts local MP4 files up to 100 MiB. For videos longer than 15 s, pick a 15 s
+  segment with the slider and apply it.
+- The browser samples up to 30 frames at 2 fps (max 1280 px long edge / 921,600 px),
+  then the backend propagates prompts with the SAM2 video predictor.
+- Supports up to 20 tracked objects; each object keeps its own per-frame point/box
+  prompts and tracked mask sequence. Prompts can be edited before tracking.
+- Sampled-frame mask PNGs can be downloaded. Video masks are **not** COCO-scored and
+  the workflow exports masks (not an overlay movie). Frames/prompts stay local.
+
+### Results, export, and reporting
+
+- **Results** page shows run totals (finished images, annotation count, mean IoU/Dice,
+  mean time) per condition, grouped by image; filter by condition/category/image id,
+  sort by IoU/time/category; click a row to overlay the saved mask on the source image.
+- **Export (.zip)** bundles `predictions.json` (COCO RLE segmentation),
+  `metrics.csv`, binary mask PNGs, and `manifest.json` (self-contained; records whose
+  image is no longer in the subset are skipped and listed, not exported as dangling
+  references).
+- `scripts.compare_methods` writes a paired SAM2-vs-manual comparison
+  (`data/comparison.json`) restricted to annotations covered by both conditions.
+- `scripts.report` merges evaluation dirs / ZIP exports / CSVs and writes charts plus
+  `summary.md`/`summary.json`/`results.csv` (paired comparison only when both
+  conditions cover the same annotations; conflicting duplicate records are an error).
+
+## Repository layout
+
+```text
+.
+├── README.md
+├── .github/workflows/ci.yml      # backend + frontend CI
+├── backend/
+│   ├── pyproject.toml            # uv project (Python 3.11/3.12)
+│   ├── uv.lock
+│   ├── app/                      # FastAPI app + domain logic
+│   │   ├── main.py               # /api routes
+│   │   ├── segmentation.py       # SAM2 image/video predictor integration
+│   │   ├── prompts.py            # prompt validation/payloads
+│   │   ├── polygon.py            # polygon/freehand validation + rasterization
+│   │   ├── video.py              # sampled-frame video tracking
+│   │   ├── coco.py               # subset lookup + evaluation record storage
+│   │   └── metrics.py            # IoU/Dice
+│   ├── scripts/                  # data prep, evaluation, export, reporting
+│   └── tests/                    # pytest suite
+├── frontend/
+│   ├── package.json              # pnpm scripts
+│   ├── vite.config.ts            # Vite + Vitest config (/api proxy)
+│   ├── src/
+│   │   ├── App.tsx               # app state/orchestration
+│   │   ├── components/           # annotate/results/about UI
+│   │   ├── hooks/                # feature hooks (canvas, prompts, media, video…)
+│   │   ├── context/              # sliced annotate context (toolbar/stage/sidebar)
+│   │   ├── services/             # typed API client + video frame sampling
+│   │   ├── utils/                # pure helpers
+│   │   ├── ResultsPage.tsx       # results table/export UI
+│   │   └── SavedMaskPreview.tsx  # mask-over-image preview
+│   └── test/                     # node:test (.mjs) + Vitest UI/hook tests
+├── data/                         # local-only datasets/checkpoints/eval (gitignored)
+└── docs/                         # proposal/report sources, selected image IDs, figures
+```
 
 ## Requirements
 
-- Python 3.11 or 3.12 managed with [uv](https://docs.astral.sh/uv/)
-- Node.js 20+ and [pnpm](https://pnpm.io/)
-- The SAM2 checkpoint and matching configuration (downloaded separately; model
-  weights are intentionally not stored in Git)
+- Python **3.11 or 3.12** with [uv](https://docs.astral.sh/uv/)
+- Node.js **20+** and [pnpm](https://pnpm.io/) (CI runs Node 20/22)
+- A SAM 2.1 Hiera-Tiny checkpoint + matching config (downloaded separately; weights
+  are not stored in Git)
 
 ## Run locally
 
-In one terminal:
+### 1) Backend
 
 ```sh
 cd backend
-# uv sync --group dev
+uv sync --group dev                 # add --extra sam2 to install SAM2
 uv run uvicorn app.main:app --reload
 ```
 
-In another terminal:
+The API listens on `http://127.0.0.1:8000` (also exposed under `/api/...` for the
+Vite proxy).
+
+### 2) Frontend
 
 ```sh
 cd frontend
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the URL printed by Vite. The frontend proxies `/api` requests to
+Open the URL printed by Vite. The dev server proxies `/api` to
 `http://127.0.0.1:8000`.
 
-To install SAM2 in the Python environment, run `uv sync --extra sam2 --group dev`
-from `backend`. After downloading the matching SAM2.1 Hiera-Tiny checkpoint, set
-the model configuration and local checkpoint path before starting the backend:
+> If Vite fails with `Cannot find package 'vitest' imported from .../vite.config.ts`,
+> your frontend dependencies are out of date - run `pnpm install` in `frontend/`.
+
+### 3) Enable SAM2 inference
+
+Download the official SAM 2.1 Hiera-Tiny checkpoint and point the backend at it (see
+[`data/README.md`](data/README.md) for the verified checksum):
 
 ```sh
+cd backend
+uv sync --extra sam2 --group dev
 export SAM2_CONFIG=configs/sam2.1/sam2.1_hiera_t.yaml
 export SAM2_CHECKPOINT="$PWD/../data/checkpoints/sam2.1_hiera_tiny.pt"
-export SAM2_DEVICE=cpu
+export SAM2_DEVICE=cpu   # or mps
+uv run uvicorn app.main:app --reload
 ```
 
-The default configuration targets the small SAM2.1 Hiera-Tiny model; do not pair
-a checkpoint with a different model configuration. Uploads are limited to 15 MiB
-and 25 million pixels to keep local inference within reasonable memory bounds.
-
-Until the checkpoint is installed and configured, the API reports that inference
-is unavailable and returns an explicit error for segmentation requests; it does
-not generate substitute masks.
+Notes:
+- The default targets **SAM2.1 Hiera-Tiny**; do not pair a checkpoint with a different
+  model config.
+- Until a matching checkpoint is configured, `/api/health` reports the model as not
+  ready and segmentation endpoints return an explicit error (no placeholder masks).
+- Upload limits: image/annotation payloads 15 MiB and 25M pixels; sampled video frames
+  2 MiB each, max 30 frames, max 1280 px / 921,600 px per frame, MP4 upload 100 MiB.
 
 ## COCO data layout
 
-The official-source, 300-image COCO download and checkpoint reproduction steps
-are documented in [`data/README.md`](data/README.md). From `backend/`, run:
+All dataset/model artifacts under `data/` are local-only and gitignored (see
+[`data/README.md`](data/README.md)).
 
 ```sh
-uv run python -m scripts.download_coco_subset
-uv run python -m scripts.export_gt_masks
+cd backend
+uv run python -m scripts.download_coco_subset   # official COCO val2017 annotations + selected JPEGs
+uv run python -m scripts.export_gt_masks        # non-crowd GT masks for scoring
 ```
 
-To inspect the downloaded subset:
+Details:
+- Selects 300 images from COCO 2017 val, seed `42`, 1-8 non-crowd instances/image;
+  downloads only the selected JPEGs (not the full val2017 archive). Resumable.
+- 9 originally selected IDs were removed (leaving **291 images / 934 annotations**):
+  `44877, 61960, 110784, 261535, 281754, 301867, 327601, 377239, 463618`. They are
+  blocked by `EXCLUDED_IMAGE_IDS` so reruns cannot reintroduce them.
+- Selected IDs are recorded in [`docs/selected_image_ids.json`](docs/selected_image_ids.json).
+- Ground-truth masks go to `data/gt_masks/`. Review source image licenses before
+  redistribution; do not commit COCO images or derived masks.
+
+Inspect the subset / reuse an existing local COCO layout:
 
 ```sh
 uv run python -m scripts.inspect_coco data/coco_subset/annotations/subset.json
-```
-
-The subset downloader selects 300 images from COCO 2017 val using seed 42 and
-1–8 non-crowd instances per image; it fetches only those JPEGs, not the full
-val2017 image archive. Selected IDs that were later removed from the subset are
-listed in `EXCLUDED_IMAGE_IDS` in `backend/scripts/prepare_coco_subset.py`, and
-selection samples until it has the requested count from the remaining images, so
-rerunning the downloader cannot reintroduce them. The selected IDs are recorded in
-`docs/selected_image_ids.json`. All image, annotation, mask, and checkpoint
-artifacts are ignored by Git. Read the source image licenses before redistribution.
-
-In the web app, choose Image or Video mode. For images, select a COCO sample and
-target object or upload a local image. Selecting a COCO sample loads one object
-row per non-crowd ground-truth annotation, numbered within its category
-(`person #1`, `person #2`, …), so several instances of the same category are
-separately selectable and each is scored against its own annotation. Each row
-carries a colour. Nothing is drawn over the image to mark the targets: selecting
-a row zooms the view onto that annotation's bounding box with a generous margin
-around it, so small objects become clickable without losing their surroundings,
-and **Fit image** returns to the whole photograph. Selecting a row also flashes
-that object's reference mask for two seconds, then returns the reference to off
-(unless you had it switched on). **Show reference mask** overlays
-the selected object's COCO ground-truth mask in cyan, under any SAM2 prediction, so
-a mask can be compared with what it will be scored against; it is off by default
-and resets when a new image is chosen. Ground-truth mask boundaries are never
-drawn otherwise. After a mask is accepted, that row shows its IoU and untouched
-rows stay blank. Uploaded images keep the free-form object flow, and add or
-remove point and rectangle prompts for each object, then generate separate masks
-in the object's display colour. Accepting a COCO annotation scores the selected
-object's mask against the matching ground-truth mask and records IoU/Dice, prompt
-data, and annotation time in ignored `data/evaluation/` files. Reaching an
-acceptable mask usually takes several generation trials, so the result panel
-reports the **total model time across all trials** for that object (with the trial
-count and mean), and `inference_seconds` / `inference_runs` are stored in both the
-record and `predictions.csv`. Uploaded images
-can be segmented and timed, but COCO metrics are only available for the bundled
-subset.
-
-## Polygon baseline
-
-The project compares SAM2 prompting against a manual outline baseline. A switch in
-the canvas toolbar chooses the approach, so only the relevant tools are shown:
-
-- **SAM2 prompts** — **Add object point**, **Add background point**, **Draw a box**.
-- **Manual outline** — **Click vertices** or **Trace outline**.
-
-Switching approach clears any outline in progress, so rings drawn for one condition
-can never be scored as the other.
-
-- **Click vertices** places a polygon vertex per click; click near the first vertex
-  to close that part.
-- **Trace outline** records an outline while dragging, simplified server-side to
-  keep the stored shape faithful without storing every sample.
-
-An object can be split into several visible pieces — a pill behind a television, a
-person behind a pole. Each piece is a separate **part**: finish one with **Add
-another part** and draw the next, and the prediction is the union of every part,
-which is how COCO stores such instances. **Undo last part** removes the most
-recent one, and **Score all parts** submits them together.
-
-Both score against the selected object's COCO ground truth with the same IoU and
-Dice comparison as SAM2, and use the same per-object timer (first press to
-acceptance), so the two conditions are measured identically. The outline is
-rasterised on the backend so neither condition can benefit from a different mask
-conversion. Selecting a different object row clears any outline in progress,
-because a zoom changes which image pixels a trace covered.
-
-Results are kept apart: SAM2 writes to `data/evaluation/` and the polygon
-condition to `data/evaluation_polygon/`, each with its own `predictions.csv`, so
-the two can never be mixed. After annotating with both, compare them with:
-
-```sh
-uv run python -m scripts.compare_methods
-```
-
-It writes `data/comparison.json` with each condition's mean IoU/Dice and
-annotation time, plus a paired comparison restricted to the annotations both
-conditions covered, reporting the seconds saved and the percentage reduction.
-
-## Exporting results
-
-Results are also visible and exportable from the web app. The **Results** tab is a
-full page rather than a panel, so the whole run can be reviewed:
-
-- summary tiles for annotation count, mean IoU/Dice and mean time, plus a count
-  per condition
-- every annotation grouped by image, filterable by condition, category and image
-  ID, and sortable by best IoU, slowest first, or category
-- clicking a row overlays the saved mask on the source image, so it is clear what
-  the mask actually captured; **Show mask only** toggles back to the stored PNG
-- **Export (.zip)** downloads the same bundle the CLI produces
-
-From the command line:
-
-```sh
-cd backend
-uv run python -m scripts.export_annotations                    # every condition with results
-uv run python -m scripts.export_annotations --method sam2      # one condition
-uv run python -m scripts.export_annotations --out dist --stem run1
-```
-
-This writes `data/exports/<stem>-<method>.zip` (plus a `-comparison.json` when
-several conditions are exported). Each archive is self-contained:
-
-| File | Contents |
-| --- | --- |
-| `predictions.json` | COCO-format annotations; `segmentation` is compressed RLE, loadable with `pycocotools.COCO` |
-| `metrics.csv` | Per-instance IoU, Dice and annotation time |
-| `masks/<ann_id>.png` | Binary prediction masks, one per annotation |
-| `manifest.json` | Counts, summary, tool versions and any skipped records |
-
-Records whose image is no longer in the subset are skipped and listed in the
-manifest's `skipped_records` rather than failing the export or being exported as a
-reference to an image the recipient does not have.
-
-## Merging results and generating charts
-
-```sh
-cd backend
-uv run python -m scripts.report                              # live evaluation directories
-uv run python -m scripts.report ~/mate-run.zip               # a teammate's export
-uv run python -m scripts.report data/evaluation ~/mate-run.zip --out dist/report
-```
-
-Sources can be evaluation directories, exported `.zip` archives or metrics `.csv`
-files, and any number can be merged. It writes to `data/reports/`:
-
-| Output | Contents |
-| --- | --- |
-| `quality_distribution.png` / `.svg` | IoU and Dice box plots per condition |
-| `time_distribution.png` / `.svg` | Annotation time box plots |
-| `time_vs_quality.png` / `.svg` | Per-object time against IoU |
-| `per_category.png` / `.svg` | Mean IoU per COCO category |
-| `paired_comparison.png` / `.svg` | Mean IoU on annotations both conditions covered |
-| `summary.md` / `summary.json` | Written findings, including the paired time saving |
-| `results.csv` | Every merged record, one row each |
-
-Pairs of records for the same annotation and condition that disagree are an error
-rather than being averaged: identical measurements collapse (the same run exported
-twice), but two different IoUs for one annotation means the sources are
-incomparable and must be reported separately. The paired comparison is only
-produced when both conditions annotated the same annotations.
-
-Video mode accepts local MP4 files up to 100 MiB, including videos longer than
-15 seconds. For long videos, choose a 15-second segment with the segment-start
-slider and click **Apply tracking segment**. The browser samples up to 30 frames at 2
-frames per second, scaling frames to at most 1280 pixels on the long edge and
-921,600 pixels. Use the player and frame slider to add point or box prompts on
-one or more sampled frames. Add a separate tracked object for each subject;
-each object keeps its own point and rectangle prompts and mask sequence.
-Prompts can be removed or corrected before choosing **Track objects through
-video**. The app supports up to 20 objects. Each object's prompts are propagated independently in both
-directions, so tracking time increases with the number of objects. Each object's
-sampled-frame binary masks can be downloaded as PNGs. Video frames and prompts
-are sent only to the local backend; video masks are not COCO scored, and the
-video workflow currently exports masks rather than an overlay movie.
-
-The inspection and local-copy scripts are still available for an already-downloaded
-full COCO structure:
-
-```sh
 uv run python -m scripts.inspect_coco
 uv run python -m scripts.prepare_coco_subset
 ```
 
-For manually created masks, the standalone evaluator also accepts a CSV manifest
-at `data/evaluation/predictions.csv`:
+## Using the web app
 
-```csv
-ann_id,prediction_path,elapsed_seconds
-123456,123456-sam2-mask.png,18.42
-```
+1. **Annotate tab** - pick *Image* or *Video*.
+2. **Image:** choose a COCO sample (dropdown or *Jump to id*) or upload a local image.
+   Select a tracked object row, then add SAM2 prompts or draw a manual outline.
+   Generate/score, then *Accept annotation* to persist the SAM2 result.
+3. **Reference mask:** toggle to compare against the COCO GT mask (cyan). Use
+   *Fit image* to exit bbox zoom.
+4. **Video:** upload an MP4, set the 15 s segment if needed, add per-object prompts on
+   sampled frames, *Track objects through video*, then download mask frames.
+5. **Results tab:** review/filter/sort saved results, preview a mask overlay, and export
+   a ZIP.
 
-`elapsed_seconds` is the interactive timer from the first prompt through accepting
-the mask. Use the same start/stop definition for the manual-polygon baseline. Then,
-from `backend/`, run:
+For the graded M2 set and its per-annotator split, see
+[`docs/m2-annotation-set.md`](docs/m2-annotation-set.md).
+
+## API (local)
+
+Core endpoints (all under `/api`, most also available without the prefix where noted):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` (`/health`) | service + model status |
+| GET | `/v1/models` | OpenAI-style model list (SAM2 when ready) |
+| GET | `/api/coco/images` | COCO subset image/annotation index |
+| GET | `/api/coco/images/{image_id}` | serve a subset JPEG |
+| GET | `/api/coco/images/{image_id}/masks/{annotation_id}` | GT mask PNG (for reference overlay) |
+| POST | `/api/segment` | SAM2 mask for an uploaded image + prompts |
+| POST | `/api/video/track` | propagate per-object prompts across sampled frames |
+| POST | `/api/annotations` | score + save a SAM2 mask (COCO image) |
+| POST | `/api/annotations/polygon` | score + save a manual polygon/freehand outline |
+| GET | `/api/results?image_id=` | saved results + per-scope/all summaries |
+| GET | `/api/results/masks/{image_id}/{annotation_id}.png?method=` | saved prediction mask |
+| GET | `/api/export?methods=sam2,polygon` | download a ZIP export |
+
+## Evaluation & reporting commands
+
+Run from `backend/` (evaluation data is read from `../data/...`):
 
 ```sh
+# Compare SAM2 vs manual outline (writes data/comparison.json)
+uv run python -m scripts.compare_methods
+
+# Export annotations
+uv run python -m scripts.export_annotations
+uv run python -m scripts.export_annotations --method sam2
+uv run python -m scripts.export_annotations --out dist --stem run1
+
+# Merge sources and generate charts + summary (writes data/reports/)
+uv run python -m scripts.report
+uv run python -m scripts.report ~/mate-run.zip
+uv run python -m scripts.report data/evaluation ~/mate-run.zip --out dist/report
+
+# Offline mask evaluation from a CSV manifest
 uv run python -m scripts.evaluate_masks
 ```
 
-The script writes per-instance IoU and Dice along with aggregate means and any
-recorded annotation times. It rejects duplicate/unknown annotation IDs and
-dimension mismatches rather than silently skipping samples.
+## Testing & CI
 
-## Reproducibility
+**Backend** (from `backend/`):
 
-The subset selection seed and filtering rules are explicit in the scripts. Keep
-the selected image IDs, annotation split, software lockfiles, model configuration,
-and checkpoint identity with any reported result. Do not report placeholder or
-unmeasured timing/quality values. Commit `docs/selected_image_ids.json` after
-generating the subset, but do not commit the COCO images or derived masks.
+```sh
+uv run ruff check .
+uv run pytest
+```
 
-The COCO subset and mask-export workflow follows the public artifact layout shared
-by the Student A project at
-[Almaz-Elbery/dip-sam2-annotation](https://github.com/Almaz-Elbery/dip-sam2-annotation/tree/main/scripts);
-the scripts in this repository are independently adapted for command-line use.
+**Frontend** (from `frontend/`):
 
-## Report
+```sh
+pnpm lint          # oxlint
+pnpm test          # node:test (pure logic) + vitest run (UI/hooks)
+pnpm test:unit     # node:test only
+pnpm test:ui       # vitest/jsdom only
+pnpm build         # tsc -b + vite build
+```
 
-Use [`docs/m1_proposal.tex`](docs/m1_proposal.tex) as the report-writing template.
-The report should disclose AI-assisted code scaffolding in line with the course
-instructions, and all measurements and claims must be verified by the team.
+CI (`.github/workflows/ci.yml`) runs on push/PR: Ruff + pytest on Python 3.11/3.12, and
+`pnpm lint` + `pnpm test` + `pnpm build` on Node 20/22.
+
+## Reproducibility notes
+
+- Subset selection is deterministic (seed 42, explicit filters, recorded IDs). Keep
+  `docs/selected_image_ids.json`, annotation split, lockfiles, model config, and
+  checkpoint identity with any reported result.
+- Do not report placeholder or unmeasured timing/quality values.
+- Conflicting duplicate records (same annotation+method, different measurements) are
+  treated as errors during merge/reporting; identical duplicates collapse.
+- `data/` artifacts (images, masks, checkpoints, evaluation outputs) are gitignored on
+  purpose.
+
+## References & acknowledgments
+
+- SAM 2: [facebookresearch/sam2](https://github.com/facebookresearch/sam2) (Meta) -
+  model/checkpoint subject to SAM 2 license/terms; review before use/redistribution.
+- COCO: [cocodataset.org](https://cocodataset.org/) - images/annotations subject to
+  their original licenses.
+- The COCO subset/mask-export workflow follows the public layout shared by
+  [Almaz-Elbery/dip-sam2-annotation](https://github.com/Almaz-Elbery/dip-sam2-annotation);
+  scripts here are independently adapted for this project.
+
+## Report / disclosure
+
+Report sources live in [`docs/`](docs/) (`m1_proposal.tex`, `m2_progress.tex`,
+`m3_final.tex`). Per course instructions, the report discloses AI-assisted code
+scaffolding; all measurements and claims must be verified by the team.
