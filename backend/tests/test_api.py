@@ -13,9 +13,9 @@ from app.main import app
 client = TestClient(app)
 
 
-def image_bytes() -> bytes:
+def image_bytes(color: tuple[int, int, int] = (30, 50, 70)) -> bytes:
     buffer = io.BytesIO()
-    Image.new("RGB", (16, 12), color=(30, 50, 70)).save(buffer, format="PNG")
+    Image.new("RGB", (16, 12), color=color).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -98,8 +98,12 @@ def test_segment_reports_missing_checkpoint(monkeypatch) -> None:
 
 def test_segment_passes_writable_image_array_to_predictor(monkeypatch) -> None:
     observed: dict[str, bool] = {}
+    monkeypatch.setattr(segmentation, "_last_image_digest", None)
 
     class Predictor:
+        def reset_predictor(self) -> None:
+            pass
+
         def set_image(self, image: np.ndarray) -> None:
             observed["writable"] = image.flags.writeable
 
@@ -107,8 +111,14 @@ def test_segment_passes_writable_image_array_to_predictor(monkeypatch) -> None:
             return np.zeros((1, 12, 16), dtype=np.uint8), np.array([0.5]), None
 
     monkeypatch.setattr(segmentation, "get_predictor", Predictor)
-    monkeypatch.setitem(sys.modules, "torch",
-                        SimpleNamespace(inference_mode=nullcontext))
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(
+            inference_mode=nullcontext,
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        ),
+    )
 
     response = client.post(
         "/api/segment",
@@ -118,3 +128,49 @@ def test_segment_passes_writable_image_array_to_predictor(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert observed["writable"] is True
+
+
+def test_segment_reuses_image_embedding_until_image_changes(monkeypatch) -> None:
+    monkeypatch.setattr(segmentation, "_last_image_digest", None)
+    monkeypatch.setenv("SAM2_DEVICE", "mps")
+    observed = {"set_image": 0, "reset": 0, "predict": 0, "empty_cache": 0}
+
+    class Predictor:
+        def reset_predictor(self) -> None:
+            observed["reset"] += 1
+
+        def set_image(self, _image: np.ndarray) -> None:
+            observed["set_image"] += 1
+
+        def predict(self, **_kwargs):
+            observed["predict"] += 1
+            return np.zeros((1, 12, 16), dtype=np.uint8), np.array([0.5]), None
+
+    def empty_cache() -> None:
+        observed["empty_cache"] += 1
+
+    predictor = Predictor()
+    monkeypatch.setattr(segmentation, "get_predictor", lambda: predictor)
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(
+            inference_mode=nullcontext,
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+            mps=SimpleNamespace(empty_cache=empty_cache),
+        ),
+    )
+    prompt = segmentation.PromptPayload.model_validate(
+        {"points": [{"x": 4, "y": 5, "label": 1}]},
+    )
+
+    segmentation.segment_image(image_bytes(), prompt)
+    segmentation.segment_image(image_bytes(), prompt)
+    segmentation.segment_image(image_bytes((70, 50, 30)), prompt)
+
+    assert observed == {
+        "set_image": 2,
+        "reset": 1,
+        "predict": 3,
+        "empty_cache": 1,
+    }

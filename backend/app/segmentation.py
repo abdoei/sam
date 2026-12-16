@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import os
 from functools import lru_cache
@@ -16,6 +17,7 @@ DEFAULT_CONFIG = "configs/sam2.1/sam2.1_hiera_t.yaml"
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
 prediction_lock = Lock()
+_last_image_digest: bytes | None = None
 
 
 def model_status() -> dict[str, Any]:
@@ -115,6 +117,8 @@ def segment_image(
     image_bytes: bytes,
     prompt: PromptPayload,
 ) -> dict[str, int | float | str]:
+    global _last_image_digest
+
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded image is empty")
     try:
@@ -156,26 +160,37 @@ def segment_image(
         else None
     )
     box = np.asarray(prompt.box, dtype=np.float32) if prompt.box is not None else None
-
-    with prediction_lock:
-        predictor = get_predictor()
+    image_digest = hashlib.sha256(image_bytes).digest()
 
     import torch
 
-    with torch.inference_mode():
-        predictor.set_image(np.array(image, copy=True))
-        masks, scores, _ = predictor.predict(
-            point_coords=point_coords,
-            point_labels=point_labels,
-            box=box,
-            multimask_output=True,
-        )
+    with prediction_lock:
+        predictor = get_predictor()
+        if image_digest != _last_image_digest:
+            if _last_image_digest is not None:
+                predictor.reset_predictor()
+                _last_image_digest = None
+                if (
+                    os.getenv("SAM2_DEVICE", "cpu") == "mps"
+                    and torch.backends.mps.is_available()
+                ):
+                    torch.mps.empty_cache()
+            with torch.inference_mode():
+                predictor.set_image(np.array(image, copy=True))
+            _last_image_digest = image_digest
+
+        with torch.inference_mode():
+            masks, scores, _ = predictor.predict(
+                point_coords=point_coords,
+                point_labels=point_labels,
+                box=box,
+                multimask_output=True,
+            )
 
     best_index = int(np.argmax(scores))
     mask = np.asarray(masks[best_index], dtype=np.uint8) * 255
     mask_buffer = io.BytesIO()
     Image.fromarray(mask).save(mask_buffer, format="PNG")
-    
 
     return {
         "width": width,
